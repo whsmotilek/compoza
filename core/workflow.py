@@ -167,7 +167,7 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
                 p=c.execute('SELECT * FROM task_photos WHERE id=? AND task_id=? AND submission_id IS NULL',(photo_id,tid)).fetchone()
                 if not p or not (uploads/(photo_id+'.jpg')).is_file():raise HTTPException(422,'Photo unavailable for this submission')
             attempt=c.execute('SELECT coalesce(max(attempt),0)+1 FROM task_submissions WHERE task_id=?',(tid,)).fetchone()[0]
-            context=json.dumps({k:t[k] for k in ('title','note','assignee_id','executors','reviewer_id','reviewer_name','due_date','planned_start_date','contractors')},ensure_ascii=False)
+            context=json.dumps({k:t[k] for k in ('title','note','assignee_id','executors','reviewer_id','reviewer_name','due_date','planned_start_date','contractors','is_urgent','is_important')},ensure_ascii=False)
             sid=c.execute('INSERT INTO task_submissions(task_id,attempt,actor_id,summary,context,request_id) VALUES(?,?,?,?,?,?)',(tid,attempt,u['id'],body.summary.strip(),context,body.request_id)).lastrowid
             c.executemany('UPDATE task_photos SET submission_id=? WHERE id=?',[(sid,p) for p in ids]);bump(c,t,'review')
             audit(c,u['id'],'work_submitted','task',tid,{'submission_id':sid,'attempt':attempt})

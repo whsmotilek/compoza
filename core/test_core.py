@@ -126,7 +126,7 @@ class CoreTests(unittest.TestCase):
         with connect(path) as c:c.executescript(Path(__file__).with_name('schema.sql').read_text())
         create_app(path,[ORIGIN])
         with connect(path) as c:
-            self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],7)
+            self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],8)
             self.assertIn('note',[r[1] for r in c.execute('PRAGMA table_info(tasks)')])
     def test_cors_exact_origin(self):
         r=self.client.options('/api/auth/login',headers={'Origin':'https://evil.test','Access-Control-Request-Method':'POST'})

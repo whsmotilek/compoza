@@ -54,7 +54,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -84,6 +84,9 @@ def migrate(path):
         for table in ('projects','project_tracks'):
             if 'version' not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:c.execute('ALTER TABLE '+table+' ADD COLUMN version INTEGER NOT NULL DEFAULT 1')
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(7)')
+        for col in ('is_urgent','is_important'):
+            if col not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:c.execute('ALTER TABLE tasks ADD COLUMN '+col+' INTEGER NOT NULL DEFAULT 0 CHECK('+col+' IN (0,1))')
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(8)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -98,6 +101,8 @@ class Login(BaseModel):
     username: str = Field(min_length=1,max_length=100)
     password: str = Field(min_length=1,max_length=256)
 class TaskCreate(BaseModel):
+    is_urgent:bool=False
+    is_important:bool=False
     planned_start_date:Optional[date]=None
     contractor_ids:list[int]=Field(default_factory=list,max_length=30)
     project_id: int
@@ -107,6 +112,8 @@ class TaskCreate(BaseModel):
     category: Literal['task','delivery','access','approval'] = 'task'
     note: str = Field(default='',max_length=4000)
 class TaskPatch(BaseModel):
+    is_urgent:Optional[bool]=None
+    is_important:Optional[bool]=None
     planned_start_date:Optional[date]=None
     contractor_ids:Optional[list[int]]=Field(default=None,max_length=30)
     management_reason:str=Field(default='',max_length=2000)
@@ -228,7 +235,7 @@ def create_app(db_path=None, origins=None, secure=True):
         response.headers['Referrer-Policy']='no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':7}
+    def health():return {'status':'ok','schema_version':8}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -329,7 +336,7 @@ def create_app(db_path=None, origins=None, secure=True):
             check_contractors(c,body.contractor_ids)
             if body.planned_start_date and body.due_date and body.due_date<body.planned_start_date:raise HTTPException(422,'End date precedes start date')
             tid=c.execute('INSERT INTO tasks(project_id,title,assignee_id,due_date,category,note) VALUES(?,?,?,?,?,?)',(body.project_id,body.title.strip(),body.assignee_id,body.due_date.isoformat() if body.due_date else None,body.category,body.note)).lastrowid
-            c.execute('UPDATE tasks SET planned_start_date=? WHERE id=?',(body.planned_start_date.isoformat() if body.planned_start_date else None,tid))
+            c.execute('UPDATE tasks SET planned_start_date=?,is_urgent=?,is_important=? WHERE id=?',(body.planned_start_date.isoformat() if body.planned_start_date else None,int(body.is_urgent),int(body.is_important),tid))
             save_contractors(c,tid,body.contractor_ids)
             if body.assignee_id:c.execute('INSERT INTO task_executors VALUES(?,?)',(tid,body.assignee_id))
             audit(c,u['id'],'create','task',tid)
@@ -364,7 +371,7 @@ def create_app(db_path=None, origins=None, secure=True):
             if u['role']!='owner' and t['status'] in ('review','done'):
                 raise HTTPException(409,'Submitted work is locked; use acceptance workflow')
             if 'title' in fields and (fields['title'] is None or not fields['title'].strip()):raise HTTPException(422,'Title required')
-            if any(k in fields and fields[k] is None for k in ('category','note')):raise HTTPException(422,'Category and note cannot be null')
+            if any(k in fields and fields[k] is None for k in ('category','note','is_urgent','is_important')):raise HTTPException(422,'Task fields cannot be null')
             if 'status' in fields and fields['status'] is None:raise HTTPException(422,'Status required')
             if fields.get('status') in ('in_progress','review','done'):
                 pending=c.execute("SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=? AND t.status<>'done' LIMIT 1",(tid,)).fetchone()
