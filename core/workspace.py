@@ -19,7 +19,8 @@ def documents(c,u,pid):
     return [dict(x) for x in c.execute('SELECT * FROM project_documents WHERE project_id=? ORDER BY id DESC',(pid,)) if x['visibility'] in levels]
 
 class TrackPatch(BaseModel):
-    status: Literal['planned','active','waiting','done']
+    version:int=Field(ge=1)
+    status:Optional[Literal['planned','active','waiting','done']]=None
     due_date: Optional[date] = None
     waiting_reason: str = Field(default='',max_length=2000)
 class DocumentCreate(BaseModel):
@@ -64,10 +65,17 @@ def install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit):
             if not tr:raise HTTPException(404,'Track not found')
             allowed_project(c,u,tr['project_id'])
             if u['role']=='master':raise HTTPException(403,'Cannot change project tracks')
-            if body.status=='waiting' and not body.waiting_reason.strip():raise HTTPException(422,'Waiting reason required')
-            c.execute('UPDATE project_tracks SET status=?,due_date=?,waiting_reason=? WHERE id=?',(body.status,body.due_date.isoformat() if body.due_date else None,body.waiting_reason.strip(),tid))
-            audit(c,u['id'],'track_update','project',tr['project_id'],{'track':tr['title'],'status':body.status,'reason':body.waiting_reason})
-            return dict(c.execute('SELECT * FROM project_tracks WHERE id=?',(tid,)).fetchone())
+            c.execute('BEGIN IMMEDIATE')
+            tr=c.execute('SELECT * FROM project_tracks WHERE id=?',(tid,)).fetchone()
+            if tr['version']!=body.version:raise HTTPException(409,'Track changed; refresh and retry')
+            fields=body.model_dump(exclude_unset=True);fields.pop('version')
+            if not fields or ('status' in fields and fields['status'] is None):raise HTTPException(422,'Changes required')
+            if fields.get('status',tr['status'])=='waiting' and not fields.get('waiting_reason',tr['waiting_reason']).strip():raise HTTPException(422,'Waiting reason required')
+            fields={k:v.isoformat() if isinstance(v,date) else v.strip() if isinstance(v,str) else v for k,v in fields.items()}
+            c.execute('UPDATE project_tracks SET '+','.join(k+'=?' for k in fields)+',version=version+1 WHERE id=?',(*fields.values(),tid))
+            saved=c.execute('SELECT * FROM project_tracks WHERE id=?',(tid,)).fetchone()
+            audit(c,u['id'],'track_update','project',tr['project_id'],{'track':tr['title'],'status':saved['status'],'reason':saved['waiting_reason']})
+            return dict(saved)
     @app.post('/api/projects/{pid}/documents',status_code=201)
     def document_create(pid:int,body:DocumentCreate,request:Request):
         with db() as c:

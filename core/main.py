@@ -54,7 +54,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -81,6 +81,9 @@ def migrate(path):
             if col not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:c.execute('ALTER TABLE tasks ADD COLUMN '+col+' '+definition)
         c.executescript(Path(__file__).with_name('schema-v6.sql').read_text())
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(6)')
+        for table in ('projects','project_tracks'):
+            if 'version' not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:c.execute('ALTER TABLE '+table+' ADD COLUMN version INTEGER NOT NULL DEFAULT 1')
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(7)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -142,6 +145,7 @@ class ProjectCreate(BaseModel):
     member_ids: list[int] = Field(default_factory=list,max_length=100)
     access_note: str = Field(default='',max_length=2000)
 class ProjectPatch(BaseModel):
+    version:int=Field(ge=1)
     address: Optional[str] = Field(default=None,max_length=500)
     client_name: Optional[str] = Field(default=None,max_length=200)
     target_date: Optional[date] = None
@@ -224,7 +228,7 @@ def create_app(db_path=None, origins=None, secure=True):
         response.headers['Referrer-Policy']='no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':6}
+    def health():return {'status':'ok','schema_version':7}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -342,6 +346,9 @@ def create_app(db_path=None, origins=None, secure=True):
             if t['version']!=body.version:raise HTTPException(409,'Task changed; refresh and retry')
             fields=body.model_dump(exclude_unset=True);fields.pop('version')
             override_reason=fields.pop('override_reason',None)
+            if override_reason is not None:
+                override_reason=override_reason.strip()
+                if len(override_reason)<8:raise HTTPException(422,'Override reason required')
             management_reason=fields.pop('management_reason','').strip()
             contractor_ids=fields.pop('contractor_ids',None)
             if 'contractor_ids' in body.model_fields_set and contractor_ids is None:raise HTTPException(422,'Contractors cannot be null')
@@ -460,7 +467,9 @@ def create_app(db_path=None, origins=None, secure=True):
             csrf(request,c);u=session(request,c)
             if u['role'] not in ('owner','admin'):raise HTTPException(403,'Cannot change project setup')
             c.execute('BEGIN IMMEDIATE')
-            p=allowed_project(c,u,pid);fields=body.model_dump(exclude_unset=True)
+            p=allowed_project(c,u,pid)
+            if p['version']!=body.version:raise HTTPException(409,'Project changed; refresh and retry')
+            fields=body.model_dump(exclude_unset=True);fields.pop('version')
             if not fields:raise HTTPException(422,'No changes')
             for key in ('name','city','status','access_note','member_ids'):
                 if key in fields and (fields[key] is None or (key in ('name','city') and not fields[key].strip())):raise HTTPException(422,'Invalid '+key)
@@ -476,6 +485,7 @@ def create_app(db_path=None, origins=None, secure=True):
             if members is not None:
                 c.execute('DELETE FROM members WHERE project_id=?',(pid,))
                 for uid in set(members):c.execute('INSERT INTO members VALUES(?,?)',(pid,uid))
+            c.execute('UPDATE projects SET version=version+1 WHERE id=?',(pid,))
             audit(c,u['id'],'update','project',pid,{'fields':list(fields)+(['member_ids'] if members is not None else [])})
             return dict(c.execute('SELECT * FROM projects WHERE id=?',(pid,)).fetchone())
     @app.get('/api/overview')

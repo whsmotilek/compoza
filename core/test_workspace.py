@@ -16,11 +16,11 @@ class WorkspaceTests(unittest.TestCase):
         r=self.client.post('/api/projects',headers=self.headers(),json={'name':'Parallel','city':'Москва','type':'concrete','designer_id':3,'member_ids':[6]})
         pid=r.json()['id'];tracks=self.client.get(f'/api/projects/{pid}').json()['tracks'];self.assertEqual(len(tracks),5)
         for tr in tracks[:2]:
-            self.assertEqual(self.client.patch('/api/tracks/'+str(tr['id']),headers=self.headers(),json={'status':'active'}).status_code,200)
-        self.assertEqual(self.client.patch('/api/tracks/'+str(tracks[2]['id']),headers=self.headers(),json={'status':'waiting'}).status_code,422)
-        self.assertEqual(self.client.patch('/api/tracks/'+str(tracks[2]['id']),headers=self.headers(),json={'status':'waiting','waiting_reason':'Ждем решение клиента'}).status_code,200)
+            self.assertEqual(self.client.patch('/api/tracks/'+str(tr['id']),headers=self.headers(),json={'version':tr['version'],'status':'active'}).status_code,200)
+        self.assertEqual(self.client.patch('/api/tracks/'+str(tracks[2]['id']),headers=self.headers(),json={'version':tracks[2]['version'],'status':'waiting'}).status_code,422)
+        self.assertEqual(self.client.patch('/api/tracks/'+str(tracks[2]['id']),headers=self.headers(),json={'version':tracks[2]['version'],'status':'waiting','waiting_reason':'Ждем решение клиента'}).status_code,200)
         self.login('master6')
-        self.assertEqual(self.client.patch('/api/tracks/'+str(tracks[0]['id']),headers=self.headers(),json={'status':'done'}).status_code,403)
+        self.assertEqual(self.client.patch('/api/tracks/'+str(tracks[0]['id']),headers=self.headers(),json={'version':tracks[0]['version'],'status':'done'}).status_code,403)
 
     def test_documents_are_filtered_by_server(self):
         self.login()
@@ -46,7 +46,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.patch('/api/tasks/1',headers=self.headers(),json={'version':2,'status':'in_progress'}).status_code,200)
 
     def test_comments_and_context_do_not_leak(self):
-        self.login();self.client.patch('/api/projects/1',headers=self.headers(),json={'client_name':'Private client','address':'Assigned address'})
+        self.login();self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'client_name':'Private client','address':'Assigned address'})
         self.client.post('/api/tasks/2/comments',headers=self.headers(),json={'body':'Only project team'})
         self.login('master6')
         self.assertEqual(self.client.get('/api/tasks/2/comments').status_code,404)
@@ -57,11 +57,11 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_pause_requires_reason_and_history_is_scoped(self):
         self.login()
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'paused'}).status_code,422)
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'paused','pause_reason':'Ожидание ключей'}).status_code,200)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'paused'}).status_code,422)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'paused','pause_reason':'Ожидание ключей'}).status_code,200)
         self.login('designer3');detail=self.client.get('/api/projects/1').json()
         self.assertTrue(detail['activity']);self.assertTrue(all(x['entity'] in ('project','task') for x in detail['activity']))
-        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],6)
+        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],7)
 
     def test_reasoned_override_and_assigned_task_materials(self):
         self.login()
@@ -87,7 +87,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_paused_workload_and_old_project_history(self):
         self.login()
-        self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'paused','pause_reason':'Ждем заказчика'})
+        self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'paused','pause_reason':'Ждем заказчика'})
         with connect(self.path) as c:
             c.execute("UPDATE tasks SET due_date='2000-01-01'")
             for _ in range(510):c.execute("INSERT INTO audit(actor_id,action,entity,entity_id) VALUES(1,'update','project',2)")

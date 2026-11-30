@@ -12,7 +12,7 @@ class ParticipantTests(unittest.TestCase):
     def test_participant_without_credentials_is_assignable_but_cannot_login(self):
         self.login();r=self.post('/users',{'name':'Сотрудник без доступа','role':'master','login_enabled':False})
         self.assertEqual(r.status_code,201,r.text);person=r.json();self.assertEqual(person['login_enabled'],0)
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'member_ids':[6,person['id']]}).status_code,200)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'member_ids':[6,person['id']]}).status_code,200)
         task=self.post('/tasks',{'project_id':1,'title':'Назначенная работа','assignee_id':person['id']});self.assertEqual(task.status_code,201,task.text)
         self.assertTrue(any(x['id']==person['id'] for x in self.client.get('/api/projects/1').json()['members']))
         self.assertEqual(self.login(person['username'],'12345').status_code,401)

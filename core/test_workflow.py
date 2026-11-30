@@ -160,20 +160,20 @@ class WorkflowTests(CoreTests):
 
     def test_project_closure_and_reopening_preserve_work(self):
         self.login()
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'closed'}).status_code,409)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'closed'}).status_code,409)
         with connect(self.path) as c:c.execute("UPDATE tasks SET status='done' WHERE project_id=1")
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'closed'}).status_code,200)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'closed'}).status_code,200)
         self.assertEqual(self.post('/api/tasks',{'project_id':1,'title':'Новая работа'}).status_code,409)
         self.assertEqual(self.post('/api/tasks/1/reopen',{'version':1,'reason':'Уточнение после передачи ключей'}).status_code,409)
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'active'}).status_code,200)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'active'}).status_code,200)
         self.assertEqual(self.post('/api/tasks/1/reopen',{'version':1,'reason':'Уточнение после передачи ключей'}).status_code,200)
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'closed'}).status_code,409)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'closed'}).status_code,409)
 
     def test_pause_reason_cannot_be_erased_while_paused(self):
         self.login()
-        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'paused','pause_reason':'Ждем клиента'}).status_code,200)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'paused','pause_reason':'Ждем клиента'}).status_code,200)
         for reason in ['',None,'   ']:
-            self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'pause_reason':reason}).status_code,422)
+            self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'pause_reason':reason}).status_code,422)
         self.assertEqual(self.client.get('/api/projects/1').json()['project']['pause_reason'],'Ждем клиента')
 
     def test_schema_three_preserves_existing_data(self):
