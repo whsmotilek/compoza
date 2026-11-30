@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .workspace import ensure_tracks, documents, install_routes
 from .workflow import enrich, install_workflow
+from .task_management import install_management,check_contractors,save_contractors,status_event
 
 ROLES = ('owner', 'admin', 'designer', 'foreman', 'master')
 COOKIE = '__Host-compoza_session'
@@ -53,7 +54,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -73,6 +74,13 @@ def migrate(path):
         if version<4:
             c.execute('INSERT OR IGNORE INTO task_executors SELECT id,assignee_id FROM tasks WHERE assignee_id IS NOT NULL')
             c.execute('INSERT OR IGNORE INTO schema_version VALUES(4)')
+        for col,default in [('login_enabled',1),('archived',0)]:
+            if col not in [r[1] for r in c.execute('PRAGMA table_info(users)')]:c.execute('ALTER TABLE users ADD COLUMN '+col+' INTEGER NOT NULL DEFAULT '+str(default)+' CHECK('+col+' IN (0,1))')
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(5)')
+        for col,definition in [('planned_start_date','TEXT'),('archived','INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))')]:
+            if col not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:c.execute('ALTER TABLE tasks ADD COLUMN '+col+' '+definition)
+        c.executescript(Path(__file__).with_name('schema-v6.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(6)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -81,12 +89,14 @@ def audit(c, actor, action, entity, eid=None, details=None):
               (actor, action, entity, eid, json.dumps(details or {}, ensure_ascii=False)))
 
 def public_user(row):
-    return {k: row[k] for k in ('id','username','name','role')}
+    return {k: row[k] for k in ('id','username','name','role','login_enabled')}
 
 class Login(BaseModel):
     username: str = Field(min_length=1,max_length=100)
     password: str = Field(min_length=1,max_length=256)
 class TaskCreate(BaseModel):
+    planned_start_date:Optional[date]=None
+    contractor_ids:list[int]=Field(default_factory=list,max_length=30)
     project_id: int
     title: str = Field(min_length=1,max_length=300)
     assignee_id: Optional[int] = None
@@ -94,6 +104,9 @@ class TaskCreate(BaseModel):
     category: Literal['task','delivery','access','approval'] = 'task'
     note: str = Field(default='',max_length=4000)
 class TaskPatch(BaseModel):
+    planned_start_date:Optional[date]=None
+    contractor_ids:Optional[list[int]]=Field(default=None,max_length=30)
+    management_reason:str=Field(default='',max_length=2000)
     override_reason: Optional[str] = Field(default=None,min_length=8,max_length=2000)
     version: int = Field(ge=1)
     title: Optional[str] = Field(default=None,min_length=1,max_length=300)
@@ -105,18 +118,22 @@ class TaskPatch(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str = Field(min_length=1,max_length=100,pattern=r'^[a-zA-Z0-9_.-]+$')
+    username: Optional[str] = Field(default=None,min_length=1,max_length=100,pattern=r'^[a-zA-Z0-9_.-]+$')
     name: str = Field(min_length=1,max_length=200)
     role: Literal['owner','admin','designer','foreman','master']
-    password: str = Field(min_length=14,max_length=256)
+    password: Optional[str] = Field(default=None,min_length=5,max_length=256)
+    login_enabled: bool = True
 class UserPatch(BaseModel):
     active: Optional[bool] = None
     role: Optional[Literal['owner','admin','designer','foreman','master']] = None
-    password: Optional[str] = Field(default=None,min_length=14,max_length=256)
+    username: Optional[str] = Field(default=None,min_length=1,max_length=100,pattern=r'^[a-zA-Z0-9_.-]+$')
+    login_enabled: Optional[bool] = None
+    password: Optional[str] = Field(default=None,min_length=5,max_length=256)
 class PasswordChange(BaseModel):
     old_password: str = Field(min_length=1,max_length=256)
-    password: str = Field(min_length=14,max_length=256)
+    password: str = Field(min_length=5,max_length=256)
 class ProjectCreate(BaseModel):
+    target_date:Optional[date]=None
     name: str = Field(min_length=1,max_length=200)
     city: str = Field(min_length=1,max_length=100)
     type: Literal['staging','whitebox','concrete']
@@ -167,7 +184,7 @@ def create_app(db_path=None, origins=None, secure=True):
             c.close()
     def session(request,c):
         token = request.cookies.get(session_cookie,'')
-        row = c.execute('SELECT s.csrf,s.expires,u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1',
+        row = c.execute('SELECT s.csrf,s.expires,u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.login_enabled=1 AND u.archived=0',
                         (hashlib.sha256(token.encode()).hexdigest(),int(time.time()))).fetchone()
         if not row: raise HTTPException(401,'Authentication required')
         return row
@@ -187,12 +204,12 @@ def create_app(db_path=None, origins=None, secure=True):
         raise HTTPException(404,'Project not found')
     def visible_projects(c,u):
         rows=[dict(p) for p in c.execute('SELECT p.*,u.name designer_name FROM projects p LEFT JOIN users u ON u.id=p.designer_id ORDER BY p.id') if u['role'] in ('owner','admin') or p['designer_id']==u['id'] or p['foreman_id']==u['id'] or c.execute('SELECT 1 FROM members WHERE project_id=? AND user_id=?',(p['id'],u['id'])).fetchone()]
-        if u['role']=='master':return [{k:p[k] for k in ('id','name','city','type','status','address','access_note','is_demo')} for p in rows]
+        if u['role']=='master':return [{k:p[k] for k in ('id','name','city','type','status','address','access_note','is_demo','target_date')} for p in rows]
         return rows
     def visible_tasks(c,u,pid=None):
         ids = [p['id'] for p in visible_projects(c,u)]
         rows = c.execute('SELECT t.*,p.name project_name,u.name assignee_name FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN users u ON u.id=t.assignee_id ORDER BY t.id').fetchall()
-        return [enrich(c,dict(t)) for t in rows if t['project_id'] in ids and (pid is None or t['project_id']==pid) and (u['role']!='master' or t['assignee_id']==u['id'] or c.execute('SELECT 1 FROM task_executors WHERE task_id=? AND user_id=?',(t['id'],u['id'])).fetchone())]
+        return [enrich(c,dict(t)) for t in rows if not t['archived'] and t['project_id'] in ids and (pid is None or t['project_id']==pid) and (u['role']!='master' or t['assignee_id']==u['id'] or c.execute('SELECT 1 FROM task_executors WHERE task_id=? AND user_id=?',(t['id'],u['id'])).fetchone())]
     def check_assignee(c,pid,uid):
         if uid is None:return
         user = c.execute('SELECT * FROM users WHERE id=? AND active=1',(uid,)).fetchone()
@@ -207,7 +224,7 @@ def create_app(db_path=None, origins=None, secure=True):
         response.headers['Referrer-Policy']='no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':4}
+    def health():return {'status':'ok','schema_version':6}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -229,7 +246,7 @@ def create_app(db_path=None, origins=None, secure=True):
             for kind,key in keys:
                 row=c.execute('SELECT * FROM attempts WHERE kind=? AND key=?',(kind,key)).fetchone()
                 if row and row['locked_until']>now:raise HTTPException(429,'Too many attempts; try later')
-            u=c.execute('SELECT * FROM users WHERE username=? AND active=1',(username,)).fetchone()
+            u=c.execute('SELECT * FROM users WHERE username=? AND active=1 AND login_enabled=1 AND archived=0',(username,)).fetchone()
             valid=password_ok(body.password,u['password_hash'] if u else dummy_hash)
             if not u or not valid:
                 for kind,key in keys:
@@ -277,10 +294,10 @@ def create_app(db_path=None, origins=None, secure=True):
     def project(pid:int,request:Request):
         with db() as c:
             u=session(request,c);p=allowed_project(c,u,pid)
-            members=c.execute('SELECT DISTINCT u.id,u.name,u.role,u.active FROM users u LEFT JOIN members m ON m.user_id=u.id WHERE u.id IN (?,?) OR m.project_id=?',(p['designer_id'],p['foreman_id'],pid)).fetchall()
+            members=c.execute('SELECT DISTINCT u.id,u.name,u.role,u.active FROM users u LEFT JOIN members m ON m.user_id=u.id WHERE u.archived=0 AND (u.id IN (?,?) OR m.project_id=?)',(p['designer_id'],p['foreman_id'],pid)).fetchall()
             project_data=dict(p)
             if u['role']=='master':
-                project_data={k:project_data[k] for k in ('id','name','city','type','status','address','access_note','is_demo')}
+                project_data={k:project_data[k] for k in ('id','name','city','type','status','address','access_note','is_demo','target_date')}
             own_tasks=visible_tasks(c,u,pid);ids={t['id'] for t in own_tasks}
             activity=[]
             if u['role']!='master':
@@ -305,7 +322,11 @@ def create_app(db_path=None, origins=None, secure=True):
             if u['role']=='master':raise HTTPException(403,'Cannot create tasks')
             if not body.title.strip():raise HTTPException(422,'Title required')
             check_assignee(c,body.project_id,body.assignee_id)
+            check_contractors(c,body.contractor_ids)
+            if body.planned_start_date and body.due_date and body.due_date<body.planned_start_date:raise HTTPException(422,'End date precedes start date')
             tid=c.execute('INSERT INTO tasks(project_id,title,assignee_id,due_date,category,note) VALUES(?,?,?,?,?,?)',(body.project_id,body.title.strip(),body.assignee_id,body.due_date.isoformat() if body.due_date else None,body.category,body.note)).lastrowid
+            c.execute('UPDATE tasks SET planned_start_date=? WHERE id=?',(body.planned_start_date.isoformat() if body.planned_start_date else None,tid))
+            save_contractors(c,tid,body.contractor_ids)
             if body.assignee_id:c.execute('INSERT INTO task_executors VALUES(?,?)',(tid,body.assignee_id))
             audit(c,u['id'],'create','task',tid)
             return dict(c.execute('SELECT * FROM tasks WHERE id=?',(tid,)).fetchone())
@@ -314,21 +335,26 @@ def create_app(db_path=None, origins=None, secure=True):
         with db() as c:
             csrf(request,c);u=session(request,c);c.execute('BEGIN IMMEDIATE')
             t=c.execute('SELECT * FROM tasks WHERE id=?',(tid,)).fetchone()
-            if not t:raise HTTPException(404,'Task not found')
+            if not t or t['archived']:raise HTTPException(404,'Task not found')
             project=allowed_project(c,u,t['project_id'])
-            if project['status']=='closed':raise HTTPException(409,'Reopen project before changing work')
+            if project['status']=='closed' and ('status' in body.model_fields_set or u['role']!='owner'):raise HTTPException(409,'Reopen project before changing work')
             if u['role']=='master' and t['assignee_id']!=u['id'] and not c.execute('SELECT 1 FROM task_executors WHERE task_id=? AND user_id=?',(tid,u['id'])).fetchone():raise HTTPException(404,'Task not found')
             if t['version']!=body.version:raise HTTPException(409,'Task changed; refresh and retry')
             fields=body.model_dump(exclude_unset=True);fields.pop('version')
             override_reason=fields.pop('override_reason',None)
+            management_reason=fields.pop('management_reason','').strip()
+            contractor_ids=fields.pop('contractor_ids',None)
+            if 'contractor_ids' in body.model_fields_set and contractor_ids is None:raise HTTPException(422,'Contractors cannot be null')
+            if u['role']=='master' and contractor_ids is not None:raise HTTPException(403,'Cannot change contractor assignments')
+            if contractor_ids is not None:check_contractors(c,contractor_ids,tid)
             if override_reason and u['role'] not in ('owner','admin','designer'):raise HTTPException(403,'Cannot override dependency')
-            if not fields:raise HTTPException(422,'No changes')
+            if not fields and contractor_ids is None:raise HTTPException(422,'No changes')
             if u['role']=='master':
                 if t['assignee_id']!=u['id'] and not c.execute('SELECT 1 FROM task_executors WHERE task_id=? AND user_id=?',(tid,u['id'])).fetchone():raise HTTPException(404,'Task not found')
                 if t['status'] in ('review','done'):raise HTTPException(403,'Submitted work must be returned by reviewer')
                 if set(fields)!={'status'} or body.status not in ('in_progress','review'):raise HTTPException(403,'Master can submit own work for review')
-            if fields.get('status') in ('review','done'):raise HTTPException(403,'Use photo report and acceptance workflow')
-            if t['status'] in ('review','done'):
+            if u['role']!='owner' and fields.get('status') in ('review','done'):raise HTTPException(403,'Use photo report and acceptance workflow')
+            if u['role']!='owner' and t['status'] in ('review','done'):
                 raise HTTPException(409,'Submitted work is locked; use acceptance workflow')
             if 'title' in fields and (fields['title'] is None or not fields['title'].strip()):raise HTTPException(422,'Title required')
             if any(k in fields and fields[k] is None for k in ('category','note')):raise HTTPException(422,'Category and note cannot be null')
@@ -339,12 +365,17 @@ def create_app(db_path=None, origins=None, secure=True):
             if 'assignee_id' in fields:
                 check_assignee(c,t['project_id'],fields['assignee_id'])
                 if fields['assignee_id'] and fields['assignee_id']==t['reviewer_id']:raise HTTPException(422,'Reviewer cannot be an executor')
+            start=fields.get('planned_start_date',t['planned_start_date']);end=fields.get('due_date',t['due_date'])
+            start=start.isoformat() if isinstance(start,date) else start;end=end.isoformat() if isinstance(end,date) else end
+            if start and end and end<start:raise HTTPException(422,'End date precedes start date')
             fields={k:(v.isoformat() if isinstance(v,date) else v.strip() if isinstance(v,str) else v) for k,v in fields.items()}
             sql=', '.join(k+'=?' for k in fields)
-            changed=c.execute(f'UPDATE tasks SET {sql},version=version+1 WHERE id=? AND version=?',(*fields.values(),tid,body.version)).rowcount
+            changed=c.execute(f"UPDATE tasks SET {sql+', ' if sql else ''}version=version+1 WHERE id=? AND version=?",(*fields.values(),tid,body.version)).rowcount
             if not changed:raise HTTPException(409,'Task changed; refresh and retry')
+            if contractor_ids is not None:save_contractors(c,tid,contractor_ids)
+            if u['role']=='owner' and fields.get('status') and fields['status']!=t['status']:status_event(c,u,t,fields['status'],management_reason or override_reason or '')
             if fields.get('assignee_id'):c.execute('INSERT OR IGNORE INTO task_executors VALUES(?,?)',(tid,fields['assignee_id']))
-            audit(c,u['id'],'update','task',tid,{**fields,**({'override_reason':override_reason} if override_reason else {})})
+            audit(c,u['id'],'update','task',tid,{**fields,**({'contractor_ids':contractor_ids} if contractor_ids is not None else {}),**({'override_reason':override_reason} if override_reason else {})})
             return dict(c.execute('SELECT * FROM tasks WHERE id=?',(tid,)).fetchone())
     def owner(request,c):
         u=session(request,c)
@@ -354,24 +385,31 @@ def create_app(db_path=None, origins=None, secure=True):
     def user_create(body:UserCreate,request:Request):
         with db() as c:
             csrf(request,c);u=owner(request,c)
+            if not body.name.strip():raise HTTPException(422,'Name required')
+            if body.login_enabled and (not body.username or not body.password):raise HTTPException(422,'Login and password required')
+            if not body.login_enabled and (body.username or body.password):raise HTTPException(422,'Credentials require enabled login')
+            username=body.username.casefold() if body.login_enabled else 'member.'+secrets.token_hex(12)
             try:
-                uid=c.execute('INSERT INTO users(username,name,role,password_hash) VALUES(?,?,?,?)',(body.username.casefold(),body.name.strip(),body.role,password_hash(body.password))).lastrowid
+                uid=c.execute('INSERT INTO users(username,name,role,password_hash,login_enabled) VALUES(?,?,?,?,?)',(username,body.name.strip(),body.role,password_hash(body.password if body.login_enabled else secrets.token_urlsafe(32)),int(body.login_enabled))).lastrowid
             except sqlite3.IntegrityError:raise HTTPException(409,'Username already exists')
-            audit(c,u['id'],'create','user',uid,{'role':body.role})
+            audit(c,u['id'],'create','user',uid,{'role':body.role,'login_enabled':body.login_enabled})
             return public_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone())
     @app.patch('/api/users/{uid}')
     def user_update(uid:int,body:UserPatch,request:Request):
         with db() as c:
             csrf(request,c);u=owner(request,c);c.execute('BEGIN IMMEDIATE')
-            target=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
+            target=c.execute('SELECT * FROM users WHERE id=? AND archived=0',(uid,)).fetchone()
             if not target:raise HTTPException(404,'User not found')
             fields=body.model_dump(exclude_unset=True)
             if not fields or any(v is None for v in fields.values()):raise HTTPException(422,'Non-null changes required')
-            if target['role']=='owner' and target['active'] and (fields.get('active') is False or fields.get('role','owner')!='owner'):
-                if c.execute("SELECT count(*) FROM users WHERE role='owner' AND active=1").fetchone()[0]<=1:raise HTTPException(409,'Cannot remove last active owner')
+            if target['role']=='owner' and target['active'] and target['login_enabled'] and (fields.get('active') is False or fields.get('login_enabled') is False or fields.get('role','owner')!='owner'):
+                if c.execute("SELECT count(*) FROM users WHERE role='owner' AND active=1 AND login_enabled=1 AND archived=0").fetchone()[0]<=1:raise HTTPException(409,'Cannot remove last active owner')
+            if fields.get('login_enabled') and not target['login_enabled'] and (not fields.get('username') or not fields.get('password')):raise HTTPException(422,'Login and password required')
+            if 'username' in fields:fields['username']=fields['username'].casefold()
             if 'password' in fields:fields['password_hash']=password_hash(fields.pop('password'))
             sql=', '.join(k+'=?' for k in fields)
-            c.execute(f'UPDATE users SET {sql} WHERE id=?',(*fields.values(),uid))
+            try:c.execute(f'UPDATE users SET {sql} WHERE id=?',(*fields.values(),uid))
+            except sqlite3.IntegrityError:raise HTTPException(409,'Username already exists')
             c.execute('DELETE FROM sessions WHERE user_id=?',(uid,))
             audit(c,u['id'],'update','user',uid,{'fields':['password' if k=='password_hash' else k for k in fields]})
             return {**public_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()),'active':bool(c.execute('SELECT active FROM users WHERE id=?',(uid,)).fetchone()[0])}
@@ -411,6 +449,7 @@ def create_app(db_path=None, origins=None, secure=True):
             project_members(c,body.designer_id,body.foreman_id,body.member_ids)
             if not body.name.strip() or not body.city.strip():raise HTTPException(422,'Name and city required')
             pid=c.execute('INSERT INTO projects(name,city,type,designer_id,foreman_id,access_note) VALUES(?,?,?,?,?,?)',(body.name.strip(),body.city.strip(),body.type,body.designer_id,body.foreman_id,body.access_note)).lastrowid
+            c.execute('UPDATE projects SET target_date=? WHERE id=?',(body.target_date.isoformat() if body.target_date else None,pid))
             for uid in set(body.member_ids):c.execute('INSERT INTO members VALUES(?,?)',(pid,uid))
             audit(c,u['id'],'create','project',pid)
             ensure_tracks(c,pid)
@@ -428,7 +467,7 @@ def create_app(db_path=None, origins=None, secure=True):
             project_members(c,fields.get('designer_id',p['designer_id']),fields.get('foreman_id',p['foreman_id']),fields.get('member_ids',[]))
             members=fields.pop('member_ids',None)
             if fields.get('status',p['status'])=='paused' and not (fields.get('pause_reason',p['pause_reason']) or '').strip():raise HTTPException(422,'Pause reason required')
-            if fields.get('status')=='closed' and c.execute("SELECT 1 FROM tasks WHERE project_id=? AND status<>'done' LIMIT 1",(pid,)).fetchone():raise HTTPException(409,'Open tasks must be accepted before closing project')
+            if fields.get('status')=='closed' and c.execute("SELECT 1 FROM tasks WHERE project_id=? AND archived=0 AND status<>'done' LIMIT 1",(pid,)).fetchone():raise HTTPException(409,'Open tasks must be accepted before closing project')
             if any(fields.get(k,'') is None for k in ('address','client_name','pause_reason')):raise HTTPException(422,'Text fields cannot be null')
             fields={k:(v.isoformat() if isinstance(v,date) else v) for k,v in fields.items()}
             if fields:
@@ -449,7 +488,7 @@ def create_app(db_path=None, origins=None, secure=True):
         with db() as c:
             u=session(request,c)
             if u['role']!='owner':raise HTTPException(403,'Owner access required')
-            return {'items':[{**public_user(x),'active':bool(x['active'])} for x in c.execute('SELECT * FROM users ORDER BY id')]}
+            return {'items':[{**public_user(x),'active':bool(x['active'])} for x in c.execute('SELECT * FROM users WHERE archived=0 ORDER BY id')]}
     @app.get('/api/audit')
     def audit_list(request:Request):
         with db() as c:
@@ -458,6 +497,7 @@ def create_app(db_path=None, origins=None, secure=True):
             return {'items':[dict(x) for x in c.execute('SELECT a.*,u.name actor_name FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200')]}
     install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit)
     install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads')))
+    install_management(app,db,session,csrf,allowed_project,audit)
     static_dir = os.environ.get('COMPOZA_STATIC_DIR')
     if static_dir:
         app.mount('/app', StaticFiles(directory=static_dir, html=True), name='app')

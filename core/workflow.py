@@ -10,6 +10,7 @@ from typing import Literal
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from .task_management import contractors_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_UPLOAD=1_500_000
@@ -35,7 +36,8 @@ class Review(BaseModel):
     request_id:str=Field(min_length=16,max_length=80,pattern=r'^[a-zA-Z0-9_-]+$')
 
 def enrich(c,t):
-    t['executors']=[dict(r) for r in c.execute('SELECT u.id,u.name,u.active FROM users u JOIN task_executors e ON e.user_id=u.id WHERE e.task_id=? ORDER BY u.id',(t['id'],))]
+    t['contractors']=contractors_for(c,t['id'])
+    t['executors']=[dict(r) for r in c.execute('SELECT u.id,u.name,u.active,u.role FROM users u JOIN task_executors e ON e.user_id=u.id WHERE e.task_id=? ORDER BY u.id',(t['id'],))]
     t['reviewer_name']=None
     if t.get('reviewer_id'):
         row=c.execute('SELECT name FROM users WHERE id=?',(t['reviewer_id'],)).fetchone()
@@ -61,8 +63,8 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
     def result(c,u,t):
         subs=[]
         for s in c.execute('SELECT s.*,u.name actor_name FROM task_submissions s JOIN users u ON u.id=s.actor_id WHERE task_id=? ORDER BY s.id DESC',(t['id'],)):
-            item=dict(s);r=c.execute('SELECT r.*,u.name actor_name FROM task_reviews r JOIN users u ON u.id=r.actor_id WHERE submission_id=?',(s['id'],)).fetchone();item['review']=dict(r) if r else None;subs.append(item)
-        return {'task':t,'photos':photo_data(c,t['id']),'submissions':subs,'can_review':reviewer(c,u,t),'can_submit':can_submit(c,u,t)}
+            item=dict(s);item['superseded']=bool(c.execute('SELECT 1 FROM task_events WHERE submission_id=?',(s['id'],)).fetchone());r=c.execute('SELECT r.*,u.name actor_name FROM task_reviews r JOIN users u ON u.id=r.actor_id WHERE submission_id=?',(s['id'],)).fetchone();item['review']=dict(r) if r else None;subs.append(item)
+        return {'task':t,'photos':photo_data(c,t['id']),'submissions':subs,'events':[dict(r) for r in c.execute('SELECT e.*,u.name actor_name FROM task_events e JOIN users u ON u.id=e.actor_id WHERE e.task_id=? ORDER BY e.id DESC',(t['id'],))],'can_review':reviewer(c,u,t),'can_submit':can_submit(c,u,t)}
     @app.get('/api/tasks/{tid}/workflow')
     def detail(tid:int,request:Request):
         with db() as c:
@@ -165,7 +167,7 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
                 p=c.execute('SELECT * FROM task_photos WHERE id=? AND task_id=? AND submission_id IS NULL',(photo_id,tid)).fetchone()
                 if not p or not (uploads/(photo_id+'.jpg')).is_file():raise HTTPException(422,'Photo unavailable for this submission')
             attempt=c.execute('SELECT coalesce(max(attempt),0)+1 FROM task_submissions WHERE task_id=?',(tid,)).fetchone()[0]
-            context=json.dumps({k:t[k] for k in ('title','note','assignee_id','executors','reviewer_id','reviewer_name','due_date')},ensure_ascii=False)
+            context=json.dumps({k:t[k] for k in ('title','note','assignee_id','executors','reviewer_id','reviewer_name','due_date','planned_start_date','contractors')},ensure_ascii=False)
             sid=c.execute('INSERT INTO task_submissions(task_id,attempt,actor_id,summary,context,request_id) VALUES(?,?,?,?,?,?)',(tid,attempt,u['id'],body.summary.strip(),context,body.request_id)).lastrowid
             c.executemany('UPDATE task_photos SET submission_id=? WHERE id=?',[(sid,p) for p in ids]);bump(c,t,'review')
             audit(c,u['id'],'work_submitted','task',tid,{'submission_id':sid,'attempt':attempt})
@@ -188,6 +190,8 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
             if not reviewer(c,u,t):raise HTTPException(403,'Assigned reviewer required')
             s=c.execute('SELECT * FROM task_submissions WHERE id=? AND task_id=?',(body.submission_id,tid)).fetchone()
             if not s:raise HTTPException(404,'Submission not found')
+            if c.execute('SELECT 1 FROM task_events WHERE submission_id=?',(s['id'],)).fetchone():raise HTTPException(409,'Submission superseded by manual decision')
+            if s['id']!=c.execute('SELECT max(id) FROM task_submissions WHERE task_id=?',(tid,)).fetchone()[0]:raise HTTPException(409,'Newer submission exists')
             if s['actor_id']==u['id'] or t['assignee_id']==u['id'] or any(x['id']==u['id'] for x in t['executors']):raise HTTPException(403,'Cannot accept own work')
             if t['status']!='review' or c.execute('SELECT 1 FROM task_reviews WHERE submission_id=?',(s['id'],)).fetchone():raise HTTPException(409,'Submission already reviewed')
             if body.decision=='rework' and not body.remarks.strip():raise HTTPException(422,'Rework remarks required')
@@ -205,7 +209,7 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
             if not reviewer(c,u,t):raise HTTPException(403,'Assigned reviewer required')
             if allowed_project(c,u,t['project_id'])['status']=='closed':raise HTTPException(409,'Reopen project before reopening work')
             if t['status'] not in ('review','done'):raise HTTPException(409,'Work already open')
-            pending=c.execute('SELECT s.id FROM task_submissions s LEFT JOIN task_reviews r ON r.submission_id=s.id WHERE s.task_id=? AND r.id IS NULL',(tid,)).fetchone()
+            pending=c.execute('SELECT s.id FROM task_submissions s LEFT JOIN task_reviews r ON r.submission_id=s.id WHERE s.task_id=? AND r.id IS NULL AND s.id NOT IN (SELECT submission_id FROM task_events WHERE submission_id IS NOT NULL)',(tid,)).fetchone()
             if pending:raise HTTPException(409,'Review submitted report first')
             if len(body.reason.strip())<8:raise HTTPException(422,'Reopening reason required')
             bump(c,t,'in_progress');audit(c,u['id'],'work_reopened','task',tid,{'reason':body.reason.strip()})

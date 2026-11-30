@@ -15,7 +15,7 @@ class WorkflowTests(CoreTests):
     def setUp(self):
         super().setUp()
         with connect(self.path) as c:
-            c.execute("INSERT INTO users VALUES(7,'master7','Second master','master',?,1)",(password_hash('unit-test-only-password'),))
+            c.execute("INSERT INTO users(id,username,name,role,password_hash,active) VALUES(7,'master7','Second master','master',?,1)",(password_hash('unit-test-only-password'),))
             c.execute('INSERT INTO members VALUES(1,7)')
         image=Image.new('RGB',(80,60),'#5B2824');buf=io.BytesIO();image.save(buf,format='JPEG');self.jpeg=buf.getvalue()
     def post(self,url,data):return self.client.post(url,headers=self.headers(),json=data)
@@ -80,7 +80,7 @@ class WorkflowTests(CoreTests):
         self.team();self.login('master6')
         payload={'version':3,'summary':'  ','photo_ids':['missing'],'request_id':'submission-bad-0001'}
         self.assertEqual(self.post('/api/tasks/1/submit',payload).status_code,422)
-        r,body=self.submit();self.login('owner1')
+        r,body=self.submit();self.login('admin2')
         self.assertEqual(self.client.patch('/api/tasks/1',headers=self.headers(),json={'version':4,'status':'done'}).status_code,403)
         self.assertEqual(self.client.patch('/api/tasks/1',headers=self.headers(),json={'version':4,'title':'change result'}).status_code,409)
         self.login('master6');self.assertEqual(self.post('/api/tasks/1/review',{'version':4,'submission_id':r['submission_id'],'decision':'accepted','request_id':'review-self-00000001'}).status_code,403)
@@ -89,7 +89,7 @@ class WorkflowTests(CoreTests):
         self.team();self.login('master6');self.submit()
         root=Path(self.tmp.name);archive=root/'full.tar.gz';uploads=root/'uploads'
         self.assertEqual(full_backup(self.path,uploads,archive)['photos'],1)
-        verified=verify_archive(archive);self.assertEqual(verified['photos_verified'],1);self.assertEqual(verified['tables_verified'],17)
+        verified=verify_archive(archive);self.assertEqual(verified['photos_verified'],1);self.assertEqual(verified['tables_verified'],20)
         photo=next(uploads.glob('*.jpg'));photo.write_bytes(b'corrupted')
         with self.assertRaises(RuntimeError):full_backup(self.path,uploads,root/'bad.tar.gz')
         self.assertFalse((root/'bad.tar.gz').exists())
