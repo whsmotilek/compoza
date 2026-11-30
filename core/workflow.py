@@ -26,6 +26,7 @@ class Submission(BaseModel):
     photo_ids:list[str]=Field(default_factory=list,max_length=30)
     request_id:str=Field(min_length=16,max_length=80,pattern=r'^[a-zA-Z0-9_-]+$')
 class Review(BaseModel):
+    override_reason:str|None=Field(default=None,min_length=8,max_length=2000)
     version:int=Field(ge=1)
     submission_id:int
     decision:Literal['accepted','rework']
@@ -149,6 +150,7 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
                 return {'submission_id':prior['id'],'task':t}
             version(t,body.version)
             if not can_submit(c,u,t):raise HTTPException(403,'Cannot submit this task')
+            if allowed_project(c,u,t['project_id'])['status']=='closed':raise HTTPException(409,'Reopen project before submitting work')
             if t['status']!='in_progress':raise HTTPException(409,'Task must be in progress')
             if not t['reviewer_id']:raise HTTPException(422,'Assign reviewer first')
             reviewer_user=c.execute('SELECT * FROM users WHERE id=? AND active=1',(t['reviewer_id'],)).fetchone()
@@ -172,9 +174,15 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
     def review(tid:int,body:Review,request:Request):
         with db() as c:
             csrf(request,c);u=session(request,c);c.execute('BEGIN IMMEDIATE');t=task(c,u,tid)
+            override_reason=body.override_reason.strip() if body.override_reason else None
+            if override_reason and (u['role'] not in ('owner','designer') or body.decision!='accepted'):raise HTTPException(403,'Cannot override acceptance dependency')
+            if body.override_reason is not None and len(override_reason or '')<8:raise HTTPException(422,'Override reason required')
             prior=c.execute('SELECT r.*,s.task_id FROM task_reviews r JOIN task_submissions s ON s.id=r.submission_id WHERE r.request_id=?',(body.request_id,)).fetchone()
             if prior:
                 if prior['task_id']!=tid or prior['submission_id']!=body.submission_id or prior['actor_id']!=u['id'] or prior['decision']!=body.decision or prior['remarks']!=body.remarks.strip() or prior['reason_kind']!=body.reason_kind:raise HTTPException(409,'Request id already used')
+                events=c.execute("SELECT details FROM audit WHERE entity='task' AND entity_id=? AND action='work_accepted' ORDER BY id DESC",(tid,))
+                saved=next((json.loads(e[0]).get('override_reason') for e in events if json.loads(e[0]).get('submission_id')==body.submission_id),None)
+                if saved!=override_reason:raise HTTPException(409,'Request id already used')
                 return {'task':t}
             version(t,body.version)
             if not reviewer(c,u,t):raise HTTPException(403,'Assigned reviewer required')
@@ -183,9 +191,9 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
             if s['actor_id']==u['id'] or t['assignee_id']==u['id'] or any(x['id']==u['id'] for x in t['executors']):raise HTTPException(403,'Cannot accept own work')
             if t['status']!='review' or c.execute('SELECT 1 FROM task_reviews WHERE submission_id=?',(s['id'],)).fetchone():raise HTTPException(409,'Submission already reviewed')
             if body.decision=='rework' and not body.remarks.strip():raise HTTPException(422,'Rework remarks required')
-            if body.decision=='accepted' and c.execute("SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=? AND t.status<>'done'",(tid,)).fetchone():raise HTTPException(409,'Prerequisite tasks must be accepted first')
+            if body.decision=='accepted' and not override_reason and c.execute("SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=? AND t.status<>'done'",(tid,)).fetchone():raise HTTPException(409,'Prerequisite tasks must be accepted first')
             c.execute('INSERT INTO task_reviews(submission_id,actor_id,decision,remarks,reason_kind,request_id) VALUES(?,?,?,?,?,?)',(s['id'],u['id'],body.decision,body.remarks.strip(),body.reason_kind,body.request_id));bump(c,t,'done' if body.decision=='accepted' else 'in_progress')
-            audit(c,u['id'],'work_'+body.decision,'task',tid,{'submission_id':s['id'],'remarks':body.remarks.strip(),'reason_kind':body.reason_kind})
+            audit(c,u['id'],'work_'+body.decision,'task',tid,{'submission_id':s['id'],'remarks':body.remarks.strip(),'reason_kind':body.reason_kind,**({'override_reason':override_reason} if override_reason else {})})
             return {'task':task(c,u,tid)}
     class Reopen(BaseModel):
         version:int=Field(ge=1)
@@ -195,6 +203,7 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
         with db() as c:
             csrf(request,c);u=session(request,c);c.execute('BEGIN IMMEDIATE');t=task(c,u,tid);version(t,body.version)
             if not reviewer(c,u,t):raise HTTPException(403,'Assigned reviewer required')
+            if allowed_project(c,u,t['project_id'])['status']=='closed':raise HTTPException(409,'Reopen project before reopening work')
             if t['status'] not in ('review','done'):raise HTTPException(409,'Work already open')
             pending=c.execute('SELECT s.id FROM task_submissions s LEFT JOIN task_reviews r ON r.submission_id=s.id WHERE s.task_id=? AND r.id IS NULL',(tid,)).fetchone()
             if pending:raise HTTPException(409,'Review submitted report first')

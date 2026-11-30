@@ -300,7 +300,8 @@ def create_app(db_path=None, origins=None, secure=True):
     @app.post('/api/tasks',status_code=201)
     def task_create(body:TaskCreate,request:Request):
         with db() as c:
-            csrf(request,c);u=session(request,c);allowed_project(c,u,body.project_id)
+            csrf(request,c);u=session(request,c);c.execute('BEGIN IMMEDIATE');project=allowed_project(c,u,body.project_id)
+            if project['status']=='closed':raise HTTPException(409,'Reopen project before adding work')
             if u['role']=='master':raise HTTPException(403,'Cannot create tasks')
             if not body.title.strip():raise HTTPException(422,'Title required')
             check_assignee(c,body.project_id,body.assignee_id)
@@ -314,7 +315,8 @@ def create_app(db_path=None, origins=None, secure=True):
             csrf(request,c);u=session(request,c);c.execute('BEGIN IMMEDIATE')
             t=c.execute('SELECT * FROM tasks WHERE id=?',(tid,)).fetchone()
             if not t:raise HTTPException(404,'Task not found')
-            allowed_project(c,u,t['project_id'])
+            project=allowed_project(c,u,t['project_id'])
+            if project['status']=='closed':raise HTTPException(409,'Reopen project before changing work')
             if u['role']=='master' and t['assignee_id']!=u['id'] and not c.execute('SELECT 1 FROM task_executors WHERE task_id=? AND user_id=?',(tid,u['id'])).fetchone():raise HTTPException(404,'Task not found')
             if t['version']!=body.version:raise HTTPException(409,'Task changed; refresh and retry')
             fields=body.model_dump(exclude_unset=True);fields.pop('version')
@@ -418,13 +420,15 @@ def create_app(db_path=None, origins=None, secure=True):
         with db() as c:
             csrf(request,c);u=session(request,c)
             if u['role'] not in ('owner','admin'):raise HTTPException(403,'Cannot change project setup')
+            c.execute('BEGIN IMMEDIATE')
             p=allowed_project(c,u,pid);fields=body.model_dump(exclude_unset=True)
             if not fields:raise HTTPException(422,'No changes')
             for key in ('name','city','status','access_note','member_ids'):
                 if key in fields and (fields[key] is None or (key in ('name','city') and not fields[key].strip())):raise HTTPException(422,'Invalid '+key)
             project_members(c,fields.get('designer_id',p['designer_id']),fields.get('foreman_id',p['foreman_id']),fields.get('member_ids',[]))
             members=fields.pop('member_ids',None)
-            if fields.get('status')=='paused' and not fields.get('pause_reason',p['pause_reason']).strip():raise HTTPException(422,'Pause reason required')
+            if fields.get('status',p['status'])=='paused' and not (fields.get('pause_reason',p['pause_reason']) or '').strip():raise HTTPException(422,'Pause reason required')
+            if fields.get('status')=='closed' and c.execute("SELECT 1 FROM tasks WHERE project_id=? AND status<>'done' LIMIT 1",(pid,)).fetchone():raise HTTPException(409,'Open tasks must be accepted before closing project')
             if any(fields.get(k,'') is None for k in ('address','client_name','pause_reason')):raise HTTPException(422,'Text fields cannot be null')
             fields={k:(v.isoformat() if isinstance(v,date) else v) for k,v in fields.items()}
             if fields:

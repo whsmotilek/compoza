@@ -131,6 +131,51 @@ class WorkflowTests(CoreTests):
         self.assertEqual(cleanup_orphans(self.path,root)['unreferenced_photos_removed'],1)
         self.assertTrue(referenced.exists());self.assertTrue(recent.exists());self.assertFalse(old.exists())
 
+    def test_dependency_acceptance_needs_explicit_authorized_exception(self):
+        self.team();self.login()
+        self.assertEqual(self.post('/api/tasks/1/dependencies',{'version':3,'ids':[2]}).status_code,200)
+        self.login('master6');result,body=self.submit(4)
+        self.login('designer3')
+        review={'version':5,'submission_id':result['submission_id'],'decision':'accepted','request_id':'exception-review-0001'}
+        self.assertEqual(self.post('/api/tasks/1/review',review).status_code,409)
+        self.assertEqual(self.post('/api/tasks/1/review',{**review,'override_reason':'        '}).status_code,422)
+        reason='Согласовано принять работу вне очереди'
+        payload={**review,'override_reason':reason}
+        self.assertEqual(self.post('/api/tasks/1/review',payload).status_code,200)
+        self.assertEqual(self.post('/api/tasks/1/review',payload).status_code,200)
+        self.assertEqual(self.post('/api/tasks/1/review',{**payload,'override_reason':'Совершенно другая причина'}).status_code,409)
+        with connect(self.path) as c:
+            event=c.execute("SELECT details FROM audit WHERE action='work_accepted'").fetchone()[0]
+            self.assertEqual(json.loads(event)['override_reason'],reason)
+            self.assertEqual(c.execute('SELECT count(*) FROM task_reviews').fetchone()[0],1)
+
+    def test_foreman_cannot_override_acceptance_dependency(self):
+        self.team()
+        with connect(self.path) as c:c.execute('UPDATE tasks SET reviewer_id=5 WHERE id=1')
+        self.login('master6');result,body=self.submit()
+        self.login('foreman5')
+        payload={'version':4,'submission_id':result['submission_id'],'decision':'accepted','request_id':'foreman-exception-001','override_reason':'Причина не дает дополнительных прав'}
+        self.assertEqual(self.post('/api/tasks/1/review',payload).status_code,403)
+        self.assertEqual(self.post('/api/tasks/1/review',{k:v for k,v in payload.items() if k!='override_reason'}).status_code,200)
+
+    def test_project_closure_and_reopening_preserve_work(self):
+        self.login()
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'closed'}).status_code,409)
+        with connect(self.path) as c:c.execute("UPDATE tasks SET status='done' WHERE project_id=1")
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'closed'}).status_code,200)
+        self.assertEqual(self.post('/api/tasks',{'project_id':1,'title':'Новая работа'}).status_code,409)
+        self.assertEqual(self.post('/api/tasks/1/reopen',{'version':1,'reason':'Уточнение после передачи ключей'}).status_code,409)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'active'}).status_code,200)
+        self.assertEqual(self.post('/api/tasks/1/reopen',{'version':1,'reason':'Уточнение после передачи ключей'}).status_code,200)
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'closed'}).status_code,409)
+
+    def test_pause_reason_cannot_be_erased_while_paused(self):
+        self.login()
+        self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'status':'paused','pause_reason':'Ждем клиента'}).status_code,200)
+        for reason in ['',None,'   ']:
+            self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'pause_reason':reason}).status_code,422)
+        self.assertEqual(self.client.get('/api/projects/1').json()['project']['pause_reason'],'Ждем клиента')
+
     def test_schema_three_preserves_existing_data(self):
         self.team()
         with connect(self.path) as c:before=c.execute('SELECT password_hash FROM users ORDER BY id').fetchall();c.execute('DELETE FROM schema_version WHERE version=4')
