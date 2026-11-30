@@ -1,4 +1,4 @@
-const CACHE='kompoza-shell-v9';
+const CACHE='kompoza-shell-v10';
 const STATIC=['./','./index.html','./styles.css','./app.js','./workspace-ui.js','./workflow-ui.js','./task-management.js','./planning.js','./task-flags.js','./planning.css','./peach.css','./workspace.css','./liquid.js','./config.js','./icon.svg','./manifest.webmanifest'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(STATIC)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('kompoza-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
