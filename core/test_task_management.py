@@ -74,7 +74,7 @@ class ManagementTests(unittest.TestCase):
         self.login('designer3');self.assertEqual(self.post('/tasks/1/review',{'version':5,'submission_id':sid,'decision':'accepted','request_id':'management-review-001'}).status_code,409)
         self.login();self.post('/tasks/1/archive',{'version':5});self.assertEqual(self.client.get('/api/photos/'+photo).status_code,404)
         self.post('/tasks/1/restore',{'version':6});self.assertEqual(self.client.get('/api/photos/'+photo).status_code,200)
-        archive=Path(self.tmp.name)/'full.tar.gz';full_backup(self.path,Path(self.tmp.name)/'uploads',archive);self.assertEqual(verify_archive(archive)['tables_verified'],20)
+        archive=Path(self.tmp.name)/'full.tar.gz';full_backup(self.path,Path(self.tmp.name)/'uploads',archive);self.assertEqual(verify_archive(archive)['tables_verified'],23)
 
 del CoreTests
 if __name__=='__main__':unittest.main()

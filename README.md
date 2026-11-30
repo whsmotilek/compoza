@@ -9,7 +9,9 @@
 
 Вход: [приложение](https://whsmotilek.github.io/compoza/app/) перенаправляет на защищенный HTTPS-адрес VPS. GitHub Pages не хранит базу, пароли или расшифровки.
 
-Проверки API: `python -m unittest core.test_core -v` из корня проекта после установки `core/requirements.txt` и `httpx`. Публичный репозиторий содержит только код и учебные примеры. `.private/`, базы и доступы исключены из Git.
+Проверки API: `python -m unittest discover -s core -t . -q` из корня проекта после установки `core/requirements.txt` и `httpx`. Публичный репозиторий содержит только код и учебные примеры. `.private/`, базы и доступы исключены из Git.
+
+Приложения iPhone и Mac: `native/`. Единая страница доступа: [Kompoza](https://whsmotilek.github.io/compoza/download/). Демо использует отдельную базу с вымышленными данными.
 
 ## Прототипы сайта
 

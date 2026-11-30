@@ -9,3 +9,5 @@ core/.env
 *.sqlite*
 *.db
 *.pyc
+native/**/xcuserdata/
+native/**/*.xcuserstate

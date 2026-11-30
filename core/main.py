@@ -54,7 +54,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7,8):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8,9):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -87,12 +87,16 @@ def migrate(path):
         for col in ('is_urgent','is_important'):
             if col not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:c.execute('ALTER TABLE tasks ADD COLUMN '+col+' INTEGER NOT NULL DEFAULT 0 CHECK('+col+' IN (0,1))')
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(8)')
+        c.executescript(Path(__file__).with_name('schema-v9.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(9)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
 def audit(c, actor, action, entity, eid=None, details=None):
-    c.execute('INSERT INTO audit(actor_id,action,entity,entity_id,details) VALUES(?,?,?,?,?)',
-              (actor, action, entity, eid, json.dumps(details or {}, ensure_ascii=False)))
+    row=c.execute('INSERT INTO audit(actor_id,action,entity,entity_id,details) VALUES(?,?,?,?,?)',
+                  (actor,action,entity,eid,json.dumps(details or {},ensure_ascii=False)))
+    from .notifications import enqueue
+    enqueue(c,actor,action,entity,eid,row.lastrowid)
 
 def public_user(row):
     return {k: row[k] for k in ('id','username','name','role','login_enabled')}
@@ -166,7 +170,7 @@ class ProjectPatch(BaseModel):
     access_note: Optional[str] = Field(default=None,max_length=2000)
 
 
-def create_app(db_path=None, origins=None, secure=True):
+def create_app(db_path=None, origins=None, secure=True, realm="work"):
     path = str(db_path or os.environ.get('COMPOZA_DB', '/var/lib/compoza/core.sqlite3'))
     origins = origins or os.environ.get('COMPOZA_ORIGINS','https://whsmotilek.github.io').split(',')
     origins = [x.strip().rstrip('/') for x in origins if x.strip()]
@@ -177,8 +181,8 @@ def create_app(db_path=None, origins=None, secure=True):
     app.state.db_path = path
     app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=True,
                        allow_methods=['GET','POST','PATCH'],allow_headers=['Content-Type','X-CSRF-Token'])
-    session_cookie = COOKIE if secure else 'compoza_session'
-    csrf_cookie = CSRF_COOKIE if secure else 'compoza_csrf'
+    session_cookie = (COOKIE if secure else 'compoza_session')+('_demo' if realm=='demo' else '')
+    csrf_cookie = (CSRF_COOKIE if secure else 'compoza_csrf')+('_demo' if realm=='demo' else '')
     dummy_hash = password_hash(secrets.token_urlsafe(24))
     def set_cookie(response,key,value,max_age):
         response.set_cookie(key,value,httponly=True,secure=secure,samesite='lax',path='/',max_age=max_age)
@@ -227,15 +231,40 @@ def create_app(db_path=None, origins=None, secure=True):
         if not user:raise HTTPException(422,'Unknown assignee')
         try:allowed_project(c,user,pid)
         except HTTPException:raise HTTPException(422,'Assignee not assigned to project')
+    import asyncio
+    from contextlib import asynccontextmanager
+    @asynccontextmanager
+    async def lifespan(app):
+        async def loop():
+            from .push_worker import dispatch
+            while True:
+                try:await asyncio.to_thread(dispatch,path)
+                except Exception:
+                    import logging
+                    logging.getLogger('compoza.push').exception('Push worker failed')
+                await asyncio.sleep(30)
+        worker=asyncio.create_task(loop()) if realm=='work' else None
+        try:yield
+        finally:
+            if worker:
+                worker.cancel()
+                try:await worker
+                except asyncio.CancelledError:pass
+    app.router.lifespan_context=lifespan
+    static_root=Path(os.environ.get('COMPOZA_STATIC_DIR') or Path(__file__).parent.parent/'app')
+    client_version=hashlib.sha256(b''.join(p.read_bytes() for p in sorted(static_root.glob('*')) if p.is_file())).hexdigest()
+    @app.get('/api/client-version')
+    def web_version():return {'version':client_version}
     @app.middleware('http')
     async def security(request,call_next):
         response = await call_next(request)
         response.headers['Cache-Control']='no-store'
+        response.headers['X-Kompoza-Version']=client_version
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':8}
+    def health():return {'status':'ok','schema_version':9}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -397,6 +426,7 @@ def create_app(db_path=None, origins=None, secure=True):
         return u
     @app.post('/api/users',status_code=201)
     def user_create(body:UserCreate,request:Request):
+        if realm=='demo':raise HTTPException(403,'Demo accounts cannot be changed')
         with db() as c:
             csrf(request,c);u=owner(request,c)
             if not body.name.strip():raise HTTPException(422,'Name required')
@@ -410,6 +440,7 @@ def create_app(db_path=None, origins=None, secure=True):
             return public_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone())
     @app.patch('/api/users/{uid}')
     def user_update(uid:int,body:UserPatch,request:Request):
+        if realm=='demo':raise HTTPException(403,'Demo accounts cannot be changed')
         with db() as c:
             csrf(request,c);u=owner(request,c);c.execute('BEGIN IMMEDIATE')
             target=c.execute('SELECT * FROM users WHERE id=? AND archived=0',(uid,)).fetchone()
@@ -429,6 +460,7 @@ def create_app(db_path=None, origins=None, secure=True):
             return {**public_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()),'active':bool(c.execute('SELECT active FROM users WHERE id=?',(uid,)).fetchone()[0])}
     @app.post('/api/auth/password')
     def own_password(body:PasswordChange,request:Request,response:Response):
+        if realm=='demo':raise HTTPException(403,'Demo accounts cannot be changed')
         rejected=False
         with db() as c:
             csrf(request,c);u=session(request,c);c.execute('BEGIN IMMEDIATE')
@@ -513,9 +545,18 @@ def create_app(db_path=None, origins=None, secure=True):
             if u['role']!='owner':raise HTTPException(403,'Owner access required')
             return {'items':[dict(x) for x in c.execute('SELECT a.*,u.name actor_name FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200')]}
     install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit)
-    install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads')))
+    install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads')))
     install_management(app,db,session,csrf,allowed_project,audit)
+    from .notifications import install_notifications
+    install_notifications(app,db,session,csrf,visible_tasks,session_cookie,realm)
     static_dir = os.environ.get('COMPOZA_STATIC_DIR')
     if static_dir:
         app.mount('/app', StaticFiles(directory=static_dir, html=True), name='app')
+    if realm=='work' and os.environ.get('COMPOZA_DEMO_DB'):
+        demo_path=os.environ['COMPOZA_DEMO_DB']
+        if Path(demo_path).resolve()==Path(path).resolve():raise RuntimeError('Demo must use a separate database')
+        demo_app=create_app(demo_path,origins,secure,realm='demo')
+        from .demo import seed
+        seed(demo_path)
+        app.mount('/demo',demo_app)
     return app

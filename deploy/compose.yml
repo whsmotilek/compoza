@@ -13,6 +13,7 @@ services:
     pids_limit: 128
     environment:
       COMPOZA_DB: /data/core.sqlite3
+      COMPOZA_DEMO_DB: /data/demo.sqlite3
       COMPOZA_STATIC_DIR: /srv/compoza/app
       COMPOZA_ORIGINS: https://compoza.95-163-227-180.sslip.io
     volumes:
