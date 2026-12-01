@@ -1,5 +1,5 @@
-const CACHE='kompoza-shell-v12-'+(self.location.pathname.startsWith('/demo/')?'demo':'work');
-const STATIC=['./','./index.html','./styles.css','./app.js','./native.js','./business-ui.js','./vendor/leaflet/leaflet.js','./vendor/leaflet/leaflet.css','./workspace-ui.js','./workflow-ui.js','./task-management.js','./planning.js','./task-flags.js','./planning.css','./peach.css','./workspace.css','./liquid.js','./config.js','./icon.svg','./apple-touch-icon.png','./icon-192.png','./icon-512.png','./manifest.webmanifest'];
+const CACHE='kompoza-shell-v13-'+(self.location.pathname.startsWith('/demo/')?'demo':'work');
+const STATIC=['./','./index.html','./styles.css','./app.js','./native.js','./business-ui.js','./vendor/leaflet/leaflet.js','./vendor/leaflet/leaflet.css','./workspace-ui.js','./workflow-ui.js','./task-management.js','./planning.js','./task-flags.js','./planning.css','./peach.css','./ui.css','./workspace.css','./liquid.js','./config.js','./icon.svg','./apple-touch-icon.png','./icon-192.png','./icon-512.png','./manifest.webmanifest'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(STATIC)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('kompoza-shell-')&&k.endsWith(self.location.pathname.startsWith('/demo/')?'demo':'work')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 // Данные API и сессии никогда не сохраняются в кэше.
