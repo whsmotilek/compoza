@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .workspace import ensure_tracks, documents, install_routes
+from .plan_templates import check_track,install_plans
 from .access import money,can_read_document
 from .workflow import enrich, install_workflow
 from .task_management import install_management,check_contractors,save_contractors,status_event
@@ -55,7 +56,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7,8,9,10,11,12):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8,9,10,11,12,13):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -101,6 +102,10 @@ def migrate(path):
         if 'document_id' not in [r[1] for r in c.execute('PRAGMA table_info(task_materials)')]:c.execute('ALTER TABLE task_materials ADD COLUMN document_id INTEGER REFERENCES project_documents(id)')
         c.executescript(Path(__file__).with_name('schema-v12.sql').read_text())
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(12)')
+        for col,definition in [('track_id','INTEGER REFERENCES project_tracks(id)'),('template_code','TEXT'),('template_version','INTEGER'),('template_item_key','TEXT')]:
+            if col not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:c.execute('ALTER TABLE tasks ADD COLUMN '+col+' '+definition)
+        c.executescript(Path(__file__).with_name('schema-v13.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(13)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -117,6 +122,7 @@ class Login(BaseModel):
     username: str = Field(min_length=1,max_length=100)
     password: str = Field(min_length=1,max_length=256)
 class TaskCreate(BaseModel):
+    track_id:Optional[int]=None
     is_urgent:bool=False
     is_important:bool=False
     planned_start_date:Optional[date]=None
@@ -128,6 +134,7 @@ class TaskCreate(BaseModel):
     category: Literal['task','delivery','access','approval','search_master'] = 'task'
     note: str = Field(default='',max_length=4000)
 class TaskPatch(BaseModel):
+    track_id:Optional[int]=None
     is_urgent:Optional[bool]=None
     is_important:Optional[bool]=None
     planned_start_date:Optional[date]=None
@@ -239,7 +246,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         return rows
     def visible_tasks(c,u,pid=None):
         ids = [p['id'] for p in visible_projects(c,u)]
-        rows = c.execute('SELECT t.*,p.name project_name,u.name assignee_name FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN users u ON u.id=t.assignee_id ORDER BY t.id').fetchall()
+        rows = c.execute('SELECT t.*,p.name project_name,u.name assignee_name,pt.title track_name FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN project_tracks pt ON pt.id=t.track_id ORDER BY t.id').fetchall()
         return [enrich(c,dict(t)) for t in rows if not t['archived'] and t['project_id'] in ids and (pid is None or t['project_id']==pid) and (u['role']!='master' or t['assignee_id']==u['id'] or c.execute('SELECT 1 FROM task_executors WHERE task_id=? AND user_id=?',(t['id'],u['id'])).fetchone())]
     def check_assignee(c,pid,uid):
         if uid is None:return
@@ -280,7 +287,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         response.headers['Referrer-Policy']='origin' if '/app/' in request.url.path else 'no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':12}
+    def health():return {'status':'ok','schema_version':13}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -385,10 +392,12 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             if u['role']=='master':raise HTTPException(403,'Cannot create tasks')
             if not body.title.strip():raise HTTPException(422,'Title required')
             check_assignee(c,body.project_id,body.assignee_id)
+            check_track(c,body.project_id,body.track_id)
             check_contractors(c,body.contractor_ids)
             if body.planned_start_date and body.due_date and body.due_date<body.planned_start_date:raise HTTPException(422,'End date precedes start date')
             tid=c.execute('INSERT INTO tasks(project_id,title,assignee_id,due_date,category,note) VALUES(?,?,?,?,?,?)',(body.project_id,body.title.strip(),body.assignee_id,body.due_date.isoformat() if body.due_date else None,body.category,body.note)).lastrowid
             c.execute('UPDATE tasks SET planned_start_date=?,is_urgent=?,is_important=? WHERE id=?',(body.planned_start_date.isoformat() if body.planned_start_date else None,int(body.is_urgent),int(body.is_important),tid))
+            c.execute('UPDATE tasks SET track_id=? WHERE id=?',(body.track_id,tid))
             save_contractors(c,tid,body.contractor_ids)
             if body.assignee_id:c.execute('INSERT INTO task_executors VALUES(?,?)',(tid,body.assignee_id))
             audit(c,u['id'],'create','task',tid)
@@ -428,6 +437,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             if fields.get('status') in ('in_progress','review','done'):
                 pending=c.execute("SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=? AND t.status<>'done' LIMIT 1",(tid,)).fetchone()
                 if pending and not override_reason:raise HTTPException(409,'Prerequisite tasks must be accepted first')
+            if 'track_id' in fields:check_track(c,t['project_id'],fields['track_id'])
             if 'assignee_id' in fields:
                 check_assignee(c,t['project_id'],fields['assignee_id'])
                 if fields['assignee_id'] and fields['assignee_id']==t['reviewer_id']:raise HTTPException(422,'Reviewer cannot be an executor')
@@ -575,6 +585,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             if u['role']!='owner':raise HTTPException(403,'Owner access required')
             return {'items':[dict(x) for x in c.execute('SELECT a.*,u.name actor_name FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200')]}
     uploads=str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads'))
+    install_plans(app,db,session,csrf,allowed_project,check_assignee,audit)
     install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit,uploads)
     install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads')))
     install_management(app,db,session,csrf,allowed_project,audit)
