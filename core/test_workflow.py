@@ -89,7 +89,7 @@ class WorkflowTests(CoreTests):
         self.team();self.login('master6');self.submit()
         root=Path(self.tmp.name);archive=root/'full.tar.gz';uploads=root/'uploads'
         self.assertEqual(full_backup(self.path,uploads,archive)['photos'],1)
-        verified=verify_archive(archive);self.assertEqual(verified['photos_verified'],1);self.assertEqual(verified['tables_verified'],27)
+        verified=verify_archive(archive);self.assertEqual(verified['photos_verified'],1);self.assertEqual(verified['tables_verified'],29)
         photo=next(uploads.glob('*.jpg'));photo.write_bytes(b'corrupted')
         with self.assertRaises(RuntimeError):full_backup(self.path,uploads,root/'bad.tar.gz')
         self.assertFalse((root/'bad.tar.gz').exists())

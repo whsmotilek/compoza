@@ -29,11 +29,11 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/projects/1/documents',headers=self.headers(),json={'title':'Estimate','url':'https://example.com/file','visibility':'team','kind':'estimate'}).status_code,422)
         self.assertEqual(self.client.post('/api/projects/1/documents',headers=self.headers(),json={'title':'Bad','url':'javascript:alert(1)'}).status_code,422)
         self.login('foreman5')
-        detail=self.client.get('/api/projects/1').json();self.assertEqual([x['title'] for x in detail['documents']],['team']);self.assertEqual([x['details']['title'] for x in detail['activity'] if x['action']=='document_added'],['team'])
-        self.assertEqual([x['title'] for x in self.client.get('/api/documents').json()['items']],['team'])
-        self.login('admin2');self.assertEqual(len(self.client.get('/api/projects/1').json()['documents']),1)
+        detail=self.client.get('/api/projects/1').json();self.assertEqual([x['title'] for x in detail['documents']],[]);self.assertEqual([x['details']['title'] for x in detail['activity'] if x['action']=='document_added'],[])
+        self.assertEqual([x['title'] for x in self.client.get('/api/documents').json()['items']],[])
+        self.login('admin2');self.assertEqual(len(self.client.get('/api/projects/1').json()['documents']),0)
         self.login('designer3');self.assertEqual(len(self.client.get('/api/projects/1').json()['documents']),2)
-        self.login('master6');self.assertEqual([d['title'] for d in self.client.get('/api/projects/1').json()['documents']],['team'])
+        self.login('master6');self.assertEqual([d['title'] for d in self.client.get('/api/projects/1').json()['documents']],[])
 
     def test_dependencies_no_cycles_or_foreign_projects_and_enforced(self):
         self.login()
@@ -61,17 +61,17 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'paused','pause_reason':'Ожидание ключей'}).status_code,200)
         self.login('designer3');detail=self.client.get('/api/projects/1').json()
         self.assertTrue(detail['activity']);self.assertTrue(all(x['entity'] in ('project','task') for x in detail['activity']))
-        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],11)
+        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],12)
 
     def test_reasoned_override_and_assigned_task_materials(self):
         self.login()
         self.assertEqual(self.client.post('/api/tasks/1/dependencies',headers=self.headers(),json={'version':1,'ids':[2]}).status_code,200)
         self.assertEqual(self.client.patch('/api/tasks/1',headers=self.headers(),json={'version':2,'status':'in_progress','override_reason':'Согласовано временное изменение порядка'}).status_code,200)
         data={'title':'Чертеж для работы','url':'https://example.com/instruction','share_with_assignees':True}
-        self.assertEqual(self.client.post('/api/tasks/1/materials',headers=self.headers(),json=data).status_code,201)
+        self.assertEqual(self.client.post('/api/tasks/1/materials',headers=self.headers(),json=data).status_code,422)
         self.assertEqual(self.client.post('/api/tasks/1/materials',headers=self.headers(),json={**data,'kind':'estimate'}).status_code,422)
         self.login('master6')
-        self.assertEqual(len(self.client.get('/api/tasks/1/materials').json()['items']),1)
+        self.assertEqual(len(self.client.get('/api/tasks/1/materials').json()['items']),0)
         self.assertEqual(self.client.get('/api/tasks/2/materials').status_code,404)
         self.assertEqual(self.client.post('/api/tasks/1/materials',headers=self.headers(),json=data).status_code,403)
         self.assertEqual(self.client.patch('/api/tasks/1',headers=self.headers(),json={'version':3,'status':'review','override_reason':'Не разрешенное мастеру исключение'}).status_code,403)

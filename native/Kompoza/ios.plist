@@ -9,9 +9,9 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Добавить фотографию результата работы к задаче Kompoza.</string>
+	<string>Добавить фотографию результата работы, материала или чека к объекту Kompoza.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Выбрать фотографии для отчета по задаче Kompoza.</string>
+	<string>Выбрать фотографии для отчета, материала или чека Kompoza.</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
@@ -20,6 +20,13 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>

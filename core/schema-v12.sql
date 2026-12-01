@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS project_money_access(project_id INTEGER NOT NULL REFERENCES projects(id),user_id INTEGER NOT NULL REFERENCES users(id),granted_by INTEGER NOT NULL REFERENCES users(id),PRIMARY KEY(project_id,user_id));
+CREATE TABLE IF NOT EXISTS receipt_states(document_id INTEGER PRIMARY KEY REFERENCES project_documents(id),paid INTEGER NOT NULL DEFAULT 0 CHECK(paid IN(0,1)),payment_date TEXT,version INTEGER NOT NULL DEFAULT 1,CHECK((paid=0 AND payment_date IS NULL) OR (paid=1 AND payment_date IS NOT NULL)));
+CREATE TRIGGER IF NOT EXISTS revoke_money_on_user_change AFTER UPDATE OF role,active,archived ON users WHEN NEW.role<>OLD.role OR NEW.active=0 OR NEW.archived=1 BEGIN DELETE FROM project_money_access WHERE user_id=NEW.id; END;

@@ -14,13 +14,10 @@ def ensure_tracks(c,pid):
     for i,(code,title) in enumerate(TRACKS):
         c.execute('INSERT OR IGNORE INTO project_tracks(project_id,code,title,position) VALUES(?,?,?,?)',(pid,code,title,i))
 
-def can_read_document(u,d):
-    if u['role']=='owner':return True
-    if u['role']=='designer':return d['visibility'] in ('design','team')
-    return d['visibility']=='team' and d['kind'] in ('drawing','design_project')
+from .access import can_read_document,money
 
 def documents(c,u,pid):
-    return [dict(x) for x in c.execute("SELECT d.*,f.filename,f.mime,f.size,(SELECT count(*) FROM document_comments dc WHERE dc.document_id=d.id) comment_count FROM project_documents d LEFT JOIN material_files f ON f.document_id=d.id WHERE d.project_id=? ORDER BY d.id DESC",(pid,)) if can_read_document(u,x)]
+    return [dict(x) for x in c.execute("SELECT d.*,f.filename,f.mime,f.size,rs.paid,rs.payment_date,rs.version receipt_version,(SELECT count(*) FROM document_comments dc WHERE dc.document_id=d.id) comment_count FROM project_documents d LEFT JOIN material_files f ON f.document_id=d.id LEFT JOIN receipt_states rs ON rs.document_id=d.id WHERE d.project_id=? ORDER BY d.id DESC",(pid,)) if can_read_document(c,u,x)]
 
 class TrackPatch(BaseModel):
     version:int=Field(ge=1)
@@ -31,11 +28,14 @@ class DocumentCreate(BaseModel):
     title: str = Field(min_length=1,max_length=200)
     url: str = Field(default='',max_length=2000)
     comment: str = Field(default='',max_length=500)
-    kind: Literal['reference','drawing','design_project','estimate','contract','photo','other'] = 'other'
+    kind: Literal['reference','drawing','design_project','estimate','contract','receipt','photo','other'] = 'other'
     visibility: Literal['owners','design','team'] = 'design'
+    paid:bool=False
+    payment_date:Optional[date]=None
 class CommentCreate(BaseModel):
     body: str = Field(min_length=1,max_length=4000)
 class TaskMaterial(BaseModel):
+    document_id:Optional[int]=None
     kind: Literal['drawing','reference','photo','instruction'] = 'instruction'
     share_with_assignees: Literal[True]
     title: str = Field(min_length=1,max_length=200)
@@ -92,14 +92,16 @@ def install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit,uploa
     def task_materials(tid:int,request:Request):
         with db() as c:
             u=session(request,c);task(c,u,tid)
-            return {'items':[dict(x) for x in c.execute('SELECT * FROM task_materials WHERE task_id=? ORDER BY id',(tid,))]}
+            return {'items':[dict(x) for x in c.execute("SELECT tm.id,tm.task_id,d.title,d.url,d.kind,tm.actor_id,tm.document_id FROM task_materials tm JOIN project_documents d ON d.id=tm.document_id WHERE tm.task_id=? AND d.published_at IS NOT NULL AND d.visibility='team' AND d.kind IN ('drawing','design_project') ORDER BY tm.id",(tid,))]}
     @app.post('/api/tasks/{tid}/materials',status_code=201)
     def add_task_material(tid:int,body:TaskMaterial,request:Request):
         with db() as c:
             csrf(request,c);u=session(request,c);task(c,u,tid)
             if u['role']=='master':raise HTTPException(403,'Reviewer must publish task instructions')
-            if not body.title.strip() or urlparse(body.url).scheme!='https' or not urlparse(body.url).netloc:raise HTTPException(422,'HTTPS link required')
-            mid=c.execute('INSERT INTO task_materials(task_id,title,url,kind,actor_id) VALUES(?,?,?,?,?)',(tid,body.title.strip(),body.url,body.kind,u['id'])).lastrowid
+            t=task(c,u,tid)
+            d=c.execute("SELECT * FROM project_documents WHERE id=? AND project_id=? AND published_at IS NOT NULL AND visibility='team' AND kind IN ('drawing','design_project')",(body.document_id,t['project_id'])).fetchone()
+            if not d or not c.execute('SELECT 1 FROM material_files WHERE document_id=?',(d['id'],)).fetchone():raise HTTPException(422,'Choose an approved project file')
+            mid=c.execute('INSERT INTO task_materials(task_id,title,url,kind,actor_id,document_id) VALUES(?,?,?,?,?,?)',(tid,d['title'],d['url'],'drawing',u['id'],d['id'])).lastrowid
             audit(c,u['id'],'task_material_added','task',tid,{'title':body.title})
             return {'id':mid}
     @app.post('/api/tasks/{tid}/comments',status_code=201)

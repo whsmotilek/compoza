@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .workspace import ensure_tracks, documents, install_routes
+from .access import money,can_read_document
 from .workflow import enrich, install_workflow
 from .task_management import install_management,check_contractors,save_contractors,status_event
 
@@ -54,7 +55,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7,8,9,10,11):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8,9,10,11,12):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -95,6 +96,11 @@ def migrate(path):
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(10)')
         c.executescript(Path(__file__).with_name('schema-v11.sql').read_text())
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(11)')
+        for col,definition in [('published_at','TEXT'),('published_by','INTEGER REFERENCES users(id)'),('version','INTEGER NOT NULL DEFAULT 1')]:
+            if col not in [r[1] for r in c.execute('PRAGMA table_info(project_documents)')]:c.execute('ALTER TABLE project_documents ADD COLUMN '+col+' '+definition)
+        if 'document_id' not in [r[1] for r in c.execute('PRAGMA table_info(task_materials)')]:c.execute('ALTER TABLE task_materials ADD COLUMN document_id INTEGER REFERENCES project_documents(id)')
+        c.executescript(Path(__file__).with_name('schema-v12.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(12)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -271,10 +277,10 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         response.headers['Cache-Control']='no-store'
         response.headers['X-Kompoza-Version']=client_version
         response.headers['X-Content-Type-Options']='nosniff'
-        response.headers['Referrer-Policy']='no-referrer'
+        response.headers['Referrer-Policy']='origin' if '/app/' in request.url.path else 'no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':11}
+    def health():return {'status':'ok','schema_version':12}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -338,7 +344,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         with db() as c:
             u=session(request,c);rows=visible_projects(c,u)
             for p in rows:
-                tasks=visible_tasks(c,u,p['id']);p['task_count']=len(tasks);p['open_tasks']=sum(t['status']!='done' for t in tasks)
+                p['can_money']=money(c,u,p['id']);tasks=visible_tasks(c,u,p['id']);p['task_count']=len(tasks);p['open_tasks']=sum(t['status']!='done' for t in tasks)
             return {'items':rows}
     @app.get('/api/projects/{pid}')
     def project(pid:int,request:Request):
@@ -348,20 +354,26 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             project_data=dict(p)
             if u['role']=='master':
                 project_data={k:project_data[k] for k in ('id','name','city','type','status','address','access_note','is_demo','target_date','purpose','latitude','longitude','version')}
+            project_data['can_money']=money(c,u,pid)
             own_tasks=visible_tasks(c,u,pid);ids={t['id'] for t in own_tasks}
             activity=[]
             if u['role']!='master':
                 for row in c.execute("SELECT a.*,u.name actor_name FROM audit a LEFT JOIN users u ON u.id=a.actor_id WHERE (a.entity='project' AND a.entity_id=?) OR (a.entity='task' AND a.entity_id IN (SELECT id FROM tasks WHERE project_id=?)) ORDER BY a.id DESC LIMIT 200",(pid,pid)):
                     if (row['entity']=='project' and row['entity_id']==pid) or (row['entity']=='task' and row['entity_id'] in ids):
                         item=dict(row);item['details']=json.loads(item['details'])
+                        if item['action']=='money_access' and u['role']!='owner':continue
                         if item['action']=='document_added':
+                            did=item['details'].get('document_id')
+                            doc=c.execute('SELECT * FROM project_documents WHERE id=?',(did,)).fetchone() if did else None
+                            if doc and not can_read_document(c,u,doc):continue
+                            if item['details'].get('kind') in ('estimate','contract','receipt') and not money(c,u,pid):continue
                             visibility=item['details'].get('visibility')
                             if visibility=='owners' and u['role']!='owner':continue
                             if visibility=='design' and u['role'] in ('foreman','admin'):continue
                             if u['role'] in ('foreman','admin') and item['details'].get('kind') not in ('drawing','design_project'):continue
                         activity.append(item)
                         if len(activity)>=30:break
-            return {'project':project_data,'tasks':own_tasks,'members':[dict(x) for x in members] if u['role']!='master' else [],'documents':documents(c,u,pid),'tracks':[dict(x) for x in c.execute('SELECT * FROM project_tracks WHERE project_id=? ORDER BY position',(pid,))] if u['role']!='master' else [],'blocked_task_ids':[t['id'] for t in own_tasks if c.execute("SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=? AND t.status<>'done' LIMIT 1",(t['id'],)).fetchone()],'dependencies':[dict(x) for x in c.execute('SELECT d.* FROM task_dependencies d JOIN tasks t ON t.id=d.task_id WHERE t.project_id=?',(pid,)) if x['task_id'] in ids and x['depends_on_id'] in ids],'activity':activity}
+            return {'money_user_ids':[r[0] for r in c.execute('SELECT user_id FROM project_money_access WHERE project_id=?',(pid,))] if u['role']=='owner' else [],'project':project_data,'tasks':own_tasks,'members':[dict(x) for x in members] if u['role']!='master' else [],'documents':documents(c,u,pid),'tracks':[dict(x) for x in c.execute('SELECT * FROM project_tracks WHERE project_id=? ORDER BY position',(pid,))] if u['role']!='master' else [],'blocked_task_ids':[t['id'] for t in own_tasks if c.execute("SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=? AND t.status<>'done' LIMIT 1",(t['id'],)).fetchone()],'dependencies':[dict(x) for x in c.execute('SELECT d.* FROM task_dependencies d JOIN tasks t ON t.id=d.task_id WHERE t.project_id=?',(pid,)) if x['task_id'] in ids and x['depends_on_id'] in ids],'activity':activity}
     @app.get('/api/tasks')
     def tasks(request:Request):
         with db() as c:return {'items':visible_tasks(c,session(request,c))}
@@ -541,6 +553,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             if members is not None:
                 c.execute('DELETE FROM members WHERE project_id=?',(pid,))
                 for uid in set(members):c.execute('INSERT INTO members VALUES(?,?)',(pid,uid))
+            c.execute('DELETE FROM project_money_access WHERE project_id=? AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.id=project_money_access.project_id AND (p.designer_id=project_money_access.user_id OR p.foreman_id=project_money_access.user_id OR EXISTS(SELECT 1 FROM members m WHERE m.project_id=p.id AND m.user_id=project_money_access.user_id)))',(pid,))
             c.execute('UPDATE projects SET version=version+1 WHERE id=?',(pid,))
             audit(c,u['id'],'update','project',pid,{'fields':list(fields)+(['member_ids'] if members is not None else [])})
             return dict(c.execute('SELECT * FROM projects WHERE id=?',(pid,)).fetchone())

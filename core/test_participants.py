@@ -42,7 +42,7 @@ class ParticipantTests(unittest.TestCase):
     def test_schema_four_upgrade_preserves_people(self):
         with connect(self.path) as c:
             before=[tuple(x) for x in c.execute('SELECT id,username,password_hash,active FROM users ORDER BY id')]
-            c.execute('DELETE FROM schema_version WHERE version>=5');c.execute('ALTER TABLE users DROP COLUMN login_enabled');c.execute('ALTER TABLE users DROP COLUMN archived')
+            c.execute('DROP TRIGGER IF EXISTS revoke_money_on_user_change');c.execute('DELETE FROM schema_version WHERE version>=5');c.execute('ALTER TABLE users DROP COLUMN login_enabled');c.execute('ALTER TABLE users DROP COLUMN archived')
         migrate(self.path)
         with connect(self.path) as c:
             after=[tuple(x) for x in c.execute('SELECT id,username,password_hash,active FROM users ORDER BY id')]
