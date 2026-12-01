@@ -1,0 +1,2 @@
+# Keep upstream PDF.js files byte-for-byte; collapse them in code review.
+app/vendor/pdfjs/** -whitespace linguist-vendored

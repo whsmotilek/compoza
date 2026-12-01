@@ -14,9 +14,13 @@ def ensure_tracks(c,pid):
     for i,(code,title) in enumerate(TRACKS):
         c.execute('INSERT OR IGNORE INTO project_tracks(project_id,code,title,position) VALUES(?,?,?,?)',(pid,code,title,i))
 
+def can_read_document(u,d):
+    if u['role']=='owner':return True
+    if u['role']=='designer':return d['visibility'] in ('design','team')
+    return d['visibility']=='team' and d['kind'] in ('drawing','design_project')
+
 def documents(c,u,pid):
-    levels=['owners','design','team'] if u['role']=='owner' else ['design','team'] if u['role']=='designer' else ['team'] if u['role'] in ('foreman','admin') else []
-    return [dict(x) for x in c.execute('SELECT * FROM project_documents WHERE project_id=? ORDER BY id DESC',(pid,)) if x['visibility'] in levels]
+    return [dict(x) for x in c.execute("SELECT d.*,f.filename,f.mime,f.size,(SELECT count(*) FROM document_comments dc WHERE dc.document_id=d.id) comment_count FROM project_documents d LEFT JOIN material_files f ON f.document_id=d.id WHERE d.project_id=? ORDER BY d.id DESC",(pid,)) if can_read_document(u,x)]
 
 class TrackPatch(BaseModel):
     version:int=Field(ge=1)
@@ -25,8 +29,9 @@ class TrackPatch(BaseModel):
     waiting_reason: str = Field(default='',max_length=2000)
 class DocumentCreate(BaseModel):
     title: str = Field(min_length=1,max_length=200)
-    url: str = Field(min_length=1,max_length=2000)
-    kind: Literal['reference','drawing','estimate','contract','photo','other'] = 'other'
+    url: str = Field(default='',max_length=2000)
+    comment: str = Field(default='',max_length=500)
+    kind: Literal['reference','drawing','design_project','estimate','contract','photo','other'] = 'other'
     visibility: Literal['owners','design','team'] = 'design'
 class CommentCreate(BaseModel):
     body: str = Field(min_length=1,max_length=4000)
@@ -39,7 +44,7 @@ class Dependencies(BaseModel):
     version: int = Field(ge=1)
     ids: list[int] = Field(default_factory=list,max_length=50)
 
-def install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit):
+def install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit,uploads):
     @app.get('/api/documents')
     def all_documents(request:Request):
         with db() as c:
@@ -76,18 +81,8 @@ def install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit):
             saved=c.execute('SELECT * FROM project_tracks WHERE id=?',(tid,)).fetchone()
             audit(c,u['id'],'track_update','project',tr['project_id'],{'track':tr['title'],'status':saved['status'],'reason':saved['waiting_reason']})
             return dict(saved)
-    @app.post('/api/projects/{pid}/documents',status_code=201)
-    def document_create(pid:int,body:DocumentCreate,request:Request):
-        with db() as c:
-            csrf(request,c);u=session(request,c);allowed_project(c,u,pid)
-            if u['role']=='master':raise HTTPException(403,'Cannot add project documents')
-            if not body.title.strip() or not urlparse(body.url).netloc or urlparse(body.url).scheme!='https':raise HTTPException(422,'HTTPS link required')
-            if body.kind in ('estimate','contract') and body.visibility=='team':raise HTTPException(422,'Sensitive document cannot be shared with team')
-            if body.visibility=='owners' and u['role']!='owner':raise HTTPException(403,'Owner visibility requires owner')
-            if u['role'] in ('foreman','admin') and (body.visibility!='team' or body.kind in ('estimate','contract')):raise HTTPException(403,'Foreman can add operational materials only')
-            did=c.execute('INSERT INTO project_documents(project_id,title,url,kind,visibility,actor_id) VALUES(?,?,?,?,?,?)',(pid,body.title.strip(),body.url,body.kind,body.visibility,u['id'])).lastrowid
-            audit(c,u['id'],'document_added','project',pid,{'title':body.title,'visibility':body.visibility})
-            return {'id':did}
+    from .materials import install_materials
+    install_materials(app,db,session,csrf,allowed_project,audit,uploads,DocumentCreate,CommentCreate,can_read_document)
     @app.get('/api/tasks/{tid}/comments')
     def comments(tid:int,request:Request):
         with db() as c:

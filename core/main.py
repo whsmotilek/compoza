@@ -54,7 +54,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7,8,9,10):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8,9,10,11):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -93,6 +93,8 @@ def migrate(path):
             if col not in [r[1] for r in c.execute('PRAGMA table_info(projects)')]:c.execute('ALTER TABLE projects ADD COLUMN '+col+' '+definition)
         c.executescript(Path(__file__).with_name('schema-v10.sql').read_text())
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(10)')
+        c.executescript(Path(__file__).with_name('schema-v11.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(11)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -272,7 +274,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         response.headers['Referrer-Policy']='no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':10}
+    def health():return {'status':'ok','schema_version':11}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -356,6 +358,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
                             visibility=item['details'].get('visibility')
                             if visibility=='owners' and u['role']!='owner':continue
                             if visibility=='design' and u['role'] in ('foreman','admin'):continue
+                            if u['role'] in ('foreman','admin') and item['details'].get('kind') not in ('drawing','design_project'):continue
                         activity.append(item)
                         if len(activity)>=30:break
             return {'project':project_data,'tasks':own_tasks,'members':[dict(x) for x in members] if u['role']!='master' else [],'documents':documents(c,u,pid),'tracks':[dict(x) for x in c.execute('SELECT * FROM project_tracks WHERE project_id=? ORDER BY position',(pid,))] if u['role']!='master' else [],'blocked_task_ids':[t['id'] for t in own_tasks if c.execute("SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=? AND t.status<>'done' LIMIT 1",(t['id'],)).fetchone()],'dependencies':[dict(x) for x in c.execute('SELECT d.* FROM task_dependencies d JOIN tasks t ON t.id=d.task_id WHERE t.project_id=?',(pid,)) if x['task_id'] in ids and x['depends_on_id'] in ids],'activity':activity}
@@ -512,11 +515,12 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
     def project_update(pid:int,body:ProjectPatch,request:Request):
         with db() as c:
             csrf(request,c);u=session(request,c)
-            if u['role'] not in ('owner','admin'):raise HTTPException(403,'Cannot change project setup')
+            if u['role'] not in ('owner','admin','designer'):raise HTTPException(403,'Cannot change project setup')
             c.execute('BEGIN IMMEDIATE')
             p=allowed_project(c,u,pid)
             if p['version']!=body.version:raise HTTPException(409,'Project changed; refresh and retry')
             fields=body.model_dump(exclude_unset=True);fields.pop('version')
+            if u['role']=='designer' and (p['designer_id']!=u['id'] or set(fields)&{'designer_id','foreman_id','member_ids'}):raise HTTPException(403,'Designer cannot change project participants')
             if not fields:raise HTTPException(422,'No changes')
             for key in ('name','city','status','access_note','member_ids'):
                 if key in fields and (fields[key] is None or (key in ('name','city') and not fields[key].strip())):raise HTTPException(422,'Invalid '+key)
@@ -557,7 +561,8 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             u=session(request,c)
             if u['role']!='owner':raise HTTPException(403,'Owner access required')
             return {'items':[dict(x) for x in c.execute('SELECT a.*,u.name actor_name FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200')]}
-    install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit)
+    uploads=str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads'))
+    install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit,uploads)
     install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads')))
     install_management(app,db,session,csrf,allowed_project,audit)
     from .business import install_business

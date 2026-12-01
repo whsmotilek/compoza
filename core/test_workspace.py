@@ -25,7 +25,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_documents_are_filtered_by_server(self):
         self.login()
         for visibility in ['owners','design','team']:
-            self.assertEqual(self.client.post('/api/projects/1/documents',headers=self.headers(),json={'title':visibility,'url':'https://example.com/file','visibility':visibility}).status_code,201)
+            self.assertEqual(self.client.post('/api/projects/1/documents',headers=self.headers(),json={'title':visibility,'url':'https://example.com/file','visibility':visibility,'kind':'drawing'}).status_code,201)
         self.assertEqual(self.client.post('/api/projects/1/documents',headers=self.headers(),json={'title':'Estimate','url':'https://example.com/file','visibility':'team','kind':'estimate'}).status_code,422)
         self.assertEqual(self.client.post('/api/projects/1/documents',headers=self.headers(),json={'title':'Bad','url':'javascript:alert(1)'}).status_code,422)
         self.login('foreman5')
@@ -33,7 +33,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual([x['title'] for x in self.client.get('/api/documents').json()['items']],['team'])
         self.login('admin2');self.assertEqual(len(self.client.get('/api/projects/1').json()['documents']),1)
         self.login('designer3');self.assertEqual(len(self.client.get('/api/projects/1').json()['documents']),2)
-        self.login('master6');self.assertEqual(self.client.get('/api/projects/1').json()['documents'],[])
+        self.login('master6');self.assertEqual([d['title'] for d in self.client.get('/api/projects/1').json()['documents']],['team'])
 
     def test_dependencies_no_cycles_or_foreign_projects_and_enforced(self):
         self.login()
@@ -61,7 +61,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'paused','pause_reason':'Ожидание ключей'}).status_code,200)
         self.login('designer3');detail=self.client.get('/api/projects/1').json()
         self.assertTrue(detail['activity']);self.assertTrue(all(x['entity'] in ('project','task') for x in detail['activity']))
-        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],10)
+        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],11)
 
     def test_reasoned_override_and_assigned_task_materials(self):
         self.login()
