@@ -16,3 +16,14 @@ h1,h2,h3{overflow-wrap:anywhere}
 @media(max-width:900px){.topbar{gap:12px;padding-block:6px}.page-head{align-items:flex-start}.modal{scrollbar-gutter:auto}}
 @media(max-width:600px){.overlay{padding:12px}.modal{padding:24px;max-height:calc(100dvh - 24px);border-radius:20px}.modal-head{gap:16px;margin-bottom:24px}.modal-head h2{font-size:24px}.modal-head .eyebrow{font-size:9px;letter-spacing:1.5px}.modal .field{margin-bottom:20px}.modal .form-actions{gap:12px;padding-top:20px;margin-top:24px}.modal .form-actions .btn{flex:1 1 110px;padding:12px;font-size:12px}.modal .close{margin:-6px -6px 0 0}.execution-modal .modal-head{top:-24px;margin-top:-8px;padding-top:16px;margin-bottom:24px}.execution-modal .task-owner-actions{gap:10px}.execution-modal .task-owner-actions .btn{flex:1 1 44%;font-size:11px;padding:10px}.execution-modal .execution-team{gap:20px}.topbar .breadcrumb{font-size:11px;flex:1}.topbar>div{gap:4px!important}.topbar .notification-bell{margin-left:0}.topbar [data-action=password]{font-size:11px;padding-inline:4px}.notification-settings{padding:20px;gap:18px;border-radius:14px}.notification-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.notification-actions .btn{width:100%;font-size:12px}.notification-list{margin-top:24px}.notification-empty{padding:16px 8px 8px}.notification-modal .modal-head{margin-bottom:24px}.notification-row{padding:16px 12px}.notification-row span{font-size:13px}.page-head .btn{min-height:42px;font-size:12px;padding:10px 14px}.people-grid{gap:20px}}
 @media(max-width:360px){.modal{padding:22px 18px}.modal-head h2{font-size:22px}.modal .form-actions .btn{flex-basis:100%}.notification-settings{padding:16px}.execution-modal .modal-head{top:-22px}.topbar{padding-inline:12px}.plan-filters{grid-template-columns:minmax(0,1fr)}.plan-filter-panel{padding-inline:16px}}
+
+/* Keep fixed navigation outside the scrolling workspace and track the visible viewport. */
+@media(max-width:900px){
+ .mobile-nav[data-viewport]{top:var(--mobile-nav-top);bottom:auto;transform:translateZ(0);backface-visibility:hidden}
+ .mobile-nav[data-keyboard]{visibility:hidden;pointer-events:none}
+}
+.task-kind.work{background:#fae3d1;color:#74472c}
+.project-pin{border-radius:50%;background:#ff985f26;box-shadow:0 0 0 5px #ff985f26}
+.project-pin span{width:32px;height:32px;border:3px solid #fffaf3;background:#ff985f;box-shadow:0 2px 8px #75402566,inset 0 1px 2px #fff7edcc}
+.project-pin.unconfirmed span{background:#ffbf91;border:3px dashed #9c542f}
+.project-pin:focus-visible{outline:3px solid #76503a;outline-offset:7px}
