@@ -162,7 +162,7 @@ def install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,upl
             if t['reviewer_id']==u['id']:raise HTTPException(422,'Reviewer cannot submit own result')
             if not body.summary.strip():raise HTTPException(422,'Report summary required')
             ids=set(body.photo_ids)
-            if t['category'] not in ('access','approval') and not ids:raise HTTPException(422,'Photo evidence required')
+            if t['category'] not in ('access','approval','search_master') and not ids:raise HTTPException(422,'Photo evidence required')
             for photo_id in ids:
                 p=c.execute('SELECT * FROM task_photos WHERE id=? AND task_id=? AND submission_id IS NULL',(photo_id,tid)).fetchone()
                 if not p or not (uploads/(photo_id+'.jpg')).is_file():raise HTTPException(422,'Photo unavailable for this submission')

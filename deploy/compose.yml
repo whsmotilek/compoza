@@ -16,9 +16,14 @@ services:
       COMPOZA_DEMO_DB: /data/demo.sqlite3
       COMPOZA_STATIC_DIR: /srv/compoza/app
       COMPOZA_ORIGINS: https://compoza.95-163-227-180.sslip.io
+      COMPOZA_APNS_KEY_PATH: ${COMPOZA_APNS_KEY_PATH:-}
+      COMPOZA_APNS_KEY_ID: ${COMPOZA_APNS_KEY_ID:-}
+      COMPOZA_APNS_TEAM_ID: ${COMPOZA_APNS_TEAM_ID:-}
+      COMPOZA_APNS_TOPIC: studio.kompoza.workspace
     volumes:
       - ./data:/data
       - ./backups:/backups
+      - ./secrets:/run/kompoza-secrets:ro
     tmpfs:
       - /tmp:size=16m,noexec,nosuid
     ports:

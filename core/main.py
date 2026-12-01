@@ -54,7 +54,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7,8,9):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8,9,10):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -89,6 +89,10 @@ def migrate(path):
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(8)')
         c.executescript(Path(__file__).with_name('schema-v9.sql').read_text())
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(9)')
+        for col,definition in [('purpose',"TEXT CHECK(purpose IS NULL OR purpose IN ('living','rental'))"),('latitude','REAL'),('longitude','REAL')]:
+            if col not in [r[1] for r in c.execute('PRAGMA table_info(projects)')]:c.execute('ALTER TABLE projects ADD COLUMN '+col+' '+definition)
+        c.executescript(Path(__file__).with_name('schema-v10.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(10)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -113,7 +117,7 @@ class TaskCreate(BaseModel):
     title: str = Field(min_length=1,max_length=300)
     assignee_id: Optional[int] = None
     due_date: Optional[date] = None
-    category: Literal['task','delivery','access','approval'] = 'task'
+    category: Literal['task','delivery','access','approval','search_master'] = 'task'
     note: str = Field(default='',max_length=4000)
 class TaskPatch(BaseModel):
     is_urgent:Optional[bool]=None
@@ -127,7 +131,7 @@ class TaskPatch(BaseModel):
     status: Optional[Literal['todo','in_progress','review','done']] = None
     assignee_id: Optional[int] = None
     due_date: Optional[date] = None
-    category: Optional[Literal['task','delivery','access','approval']] = None
+    category: Optional[Literal['task','delivery','access','approval','search_master']] = None
     note: Optional[str] = Field(default=None,max_length=4000)
 
 
@@ -147,6 +151,7 @@ class PasswordChange(BaseModel):
     old_password: str = Field(min_length=1,max_length=256)
     password: str = Field(min_length=5,max_length=256)
 class ProjectCreate(BaseModel):
+    purpose:Optional[Literal['living','rental']]=None
     target_date:Optional[date]=None
     name: str = Field(min_length=1,max_length=200)
     city: str = Field(min_length=1,max_length=100)
@@ -156,6 +161,9 @@ class ProjectCreate(BaseModel):
     member_ids: list[int] = Field(default_factory=list,max_length=100)
     access_note: str = Field(default='',max_length=2000)
 class ProjectPatch(BaseModel):
+    purpose:Optional[Literal['living','rental']]=None
+    latitude:Optional[float]=Field(default=None,ge=-90,le=90,allow_inf_nan=False)
+    longitude:Optional[float]=Field(default=None,ge=-180,le=180,allow_inf_nan=False)
     version:int=Field(ge=1)
     address: Optional[str] = Field(default=None,max_length=500)
     client_name: Optional[str] = Field(default=None,max_length=200)
@@ -219,7 +227,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         raise HTTPException(404,'Project not found')
     def visible_projects(c,u):
         rows=[dict(p) for p in c.execute('SELECT p.*,u.name designer_name FROM projects p LEFT JOIN users u ON u.id=p.designer_id ORDER BY p.id') if u['role'] in ('owner','admin') or p['designer_id']==u['id'] or p['foreman_id']==u['id'] or c.execute('SELECT 1 FROM members WHERE project_id=? AND user_id=?',(p['id'],u['id'])).fetchone()]
-        if u['role']=='master':return [{k:p[k] for k in ('id','name','city','type','status','address','access_note','is_demo','target_date')} for p in rows]
+        if u['role']=='master':return [{k:p[k] for k in ('id','name','city','type','status','address','access_note','is_demo','target_date','purpose','latitude','longitude','version')} for p in rows]
         return rows
     def visible_tasks(c,u,pid=None):
         ids = [p['id'] for p in visible_projects(c,u)]
@@ -252,7 +260,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
                 except asyncio.CancelledError:pass
     app.router.lifespan_context=lifespan
     static_root=Path(os.environ.get('COMPOZA_STATIC_DIR') or Path(__file__).parent.parent/'app')
-    client_version=hashlib.sha256(b''.join(p.read_bytes() for p in sorted(static_root.glob('*')) if p.is_file())).hexdigest()
+    client_version=hashlib.sha256(b''.join(p.relative_to(static_root).as_posix().encode()+b'\0'+p.read_bytes() for p in sorted(static_root.rglob('*')) if p.is_file())).hexdigest()
     @app.get('/api/client-version')
     def web_version():return {'version':client_version}
     @app.middleware('http')
@@ -264,7 +272,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         response.headers['Referrer-Policy']='no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':9}
+    def health():return {'status':'ok','schema_version':10}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -337,7 +345,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             members=c.execute('SELECT DISTINCT u.id,u.name,u.role,u.active FROM users u LEFT JOIN members m ON m.user_id=u.id WHERE u.archived=0 AND (u.id IN (?,?) OR m.project_id=?)',(p['designer_id'],p['foreman_id'],pid)).fetchall()
             project_data=dict(p)
             if u['role']=='master':
-                project_data={k:project_data[k] for k in ('id','name','city','type','status','address','access_note','is_demo','target_date')}
+                project_data={k:project_data[k] for k in ('id','name','city','type','status','address','access_note','is_demo','target_date','purpose','latitude','longitude','version')}
             own_tasks=visible_tasks(c,u,pid);ids={t['id'] for t in own_tasks}
             activity=[]
             if u['role']!='master':
@@ -495,7 +503,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
             project_members(c,body.designer_id,body.foreman_id,body.member_ids)
             if not body.name.strip() or not body.city.strip():raise HTTPException(422,'Name and city required')
             pid=c.execute('INSERT INTO projects(name,city,type,designer_id,foreman_id,access_note) VALUES(?,?,?,?,?,?)',(body.name.strip(),body.city.strip(),body.type,body.designer_id,body.foreman_id,body.access_note)).lastrowid
-            c.execute('UPDATE projects SET target_date=? WHERE id=?',(body.target_date.isoformat() if body.target_date else None,pid))
+            c.execute('UPDATE projects SET target_date=?,purpose=? WHERE id=?',(body.target_date.isoformat() if body.target_date else None,body.purpose,pid))
             for uid in set(body.member_ids):c.execute('INSERT INTO members VALUES(?,?)',(pid,uid))
             audit(c,u['id'],'create','project',pid)
             ensure_tracks(c,pid)
@@ -514,6 +522,11 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
                 if key in fields and (fields[key] is None or (key in ('name','city') and not fields[key].strip())):raise HTTPException(422,'Invalid '+key)
             project_members(c,fields.get('designer_id',p['designer_id']),fields.get('foreman_id',p['foreman_id']),fields.get('member_ids',[]))
             members=fields.pop('member_ids',None)
+            coordinate_fields={'latitude','longitude'}&fields.keys()
+            if coordinate_fields:
+                if coordinate_fields!={'latitude','longitude'} or (fields['latitude'] is None)!=(fields['longitude'] is None):raise HTTPException(422,'Both coordinates required')
+                if fields['latitude'] is not None and not (fields.get('address',p['address']) or '').strip():raise HTTPException(422,'Project address required')
+            if not coordinate_fields and any(k in fields and fields[k]!=p[k] for k in ('address','city')):fields.update(latitude=None,longitude=None)
             if fields.get('status',p['status'])=='paused' and not (fields.get('pause_reason',p['pause_reason']) or '').strip():raise HTTPException(422,'Pause reason required')
             if fields.get('status')=='closed' and c.execute("SELECT 1 FROM tasks WHERE project_id=? AND archived=0 AND status<>'done' LIMIT 1",(pid,)).fetchone():raise HTTPException(409,'Open tasks must be accepted before closing project')
             if any(fields.get(k,'') is None for k in ('address','client_name','pause_reason')):raise HTTPException(422,'Text fields cannot be null')
@@ -547,6 +560,8 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
     install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit)
     install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads')))
     install_management(app,db,session,csrf,allowed_project,audit)
+    from .business import install_business
+    install_business(app,db,session,csrf,allowed_project,audit)
     from .notifications import install_notifications
     install_notifications(app,db,session,csrf,visible_tasks,session_cookie,realm)
     static_dir = os.environ.get('COMPOZA_STATIC_DIR')

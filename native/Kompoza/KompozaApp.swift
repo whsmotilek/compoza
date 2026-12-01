@@ -7,7 +7,7 @@ import AppKit
 import UIKit
 #endif
 
-private let origin = URL(string: "https://compoza.95-163-227-180.sslip.io")!
+private let origin = KompozaNavigation.origin
 private let paper = Color(red: 252/255, green: 248/255, blue: 243/255)
 private let peach = Color(red: 242/255, green: 181/255, blue: 150/255)
 
@@ -74,7 +74,7 @@ private let peach = Color(red: 242/255, green: 181/255, blue: 150/255)
         watchdog=work;DispatchQueue.main.asyncAfter(deadline:.now()+18,execute:work)
         web.load(URLRequest(url:origin.appendingPathComponent(realm=="demo" ? "demo/app/":"app/"),cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15))
     }
-    private func trusted(_ url: URL?) -> Bool { guard let url else{return false};return url.scheme=="https" && url.host==origin.host && url.port==origin.port }
+    private func trusted(_ url:URL?)->Bool {KompozaNavigation.trusted(url)}
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage){
         guard message.frameInfo.isMainFrame,trusted(message.frameInfo.request.url),let body=message.body as? [String:Any],let action=body["action"] as? String else{return}
         if action=="ready" {
@@ -93,8 +93,8 @@ private let peach = Color(red: 242/255, green: 181/255, blue: 150/255)
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
         guard let url=action.request.url else{decisionHandler(.cancel);return}
         if url.absoluteString=="about:blank" {decisionHandler(.allow);return}
-        if trusted(url) && ["/app/","/demo/app/","/api/photos/","/demo/api/photos/"].contains(where:url.path.hasPrefix){decisionHandler(.allow);return}
-        if ["https","mailto","tel"].contains(url.scheme ?? "") {
+        if KompozaNavigation.allows(url){decisionHandler(.allow);return}
+        if !trusted(url) && ["https","mailto","tel"].contains(url.scheme ?? "") {
             #if os(macOS)
             NSWorkspace.shared.open(url)
             #else
@@ -111,7 +111,11 @@ private let peach = Color(red: 242/255, green: 181/255, blue: 150/255)
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView){guard webView===web else{return};loading=false;error="Система была приостановлена. Откройте ее снова. Несохраненную форму нужно проверить."}
     func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error){failed(webView,error)}
     func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error){failed(webView,error)}
-    private func failed(_ view:WKWebView,_ failure:Error){guard view===web,(failure as NSError).code != NSURLErrorCancelled else{return};watchdog?.cancel();loading=false;error="Нет соединения с системой. Проверьте интернет и повторите попытку."}
+    private func failed(_ view:WKWebView,_ failure:Error){
+        #if DEBUG
+        NSLog("Kompoza main navigation error: %@",String(describing:failure as NSError))
+        #endif
+guard view===web,(failure as NSError).code != NSURLErrorCancelled else{return};watchdog?.cancel();loading=false;error="Нет соединения с системой. Проверьте интернет и повторите попытку."}
     func checkVersion(){
         guard ready,!loading,!checking,trusted(web.url) else{return};checking=true
         let prefix=realm=="demo" ? "demo/api/client-version":"api/client-version"

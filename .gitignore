@@ -11,3 +11,5 @@ core/.env
 *.pyc
 native/**/xcuserdata/
 native/**/*.xcuserstate
+
+.wrangler/

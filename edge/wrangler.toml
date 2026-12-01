@@ -1,0 +1,10 @@
+name = "kompoza-workspace"
+account_id = "b8f2cdc0f5951fbaa1044353a48343a8"
+main = "worker.mjs"
+compatibility_date = "2026-11-30"
+workers_dev = true
+[observability]
+enabled = false
+
+[vars]
+ENABLE_PROXY = "false"

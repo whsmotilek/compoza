@@ -1,5 +1,18 @@
 // !$*UTF8*$!
 { archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+EEEEEEEEEEEEEEEEEEEE0001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/LaunchTests.swift; sourceTree = "<group>";};
+EEEEEEEEEEEEEEEEEEEE0002 = {isa = PBXBuildFile; fileRef = EEEEEEEEEEEEEEEEEEEE0001;};
+EEEEEEEEEEEEEEEEEEEE0003 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = KompozaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+EEEEEEEEEEEEEEEEEEEE0004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (EEEEEEEEEEEEEEEEEEEE0002); runOnlyForDeploymentPostprocessing = 0;};
+EEEEEEEEEEEEEEEEEEEE0005 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+EEEEEEEEEEEEEEEEEEEE0006 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SWIFT_VERSION = 5.0; GENERATE_INFOPLIST_FILE = YES; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; TARGETED_DEVICE_FAMILY = "1,2"; PRODUCT_BUNDLE_IDENTIFIER = studio.kompoza.workspace.uitests; PRODUCT_NAME = KompozaUITests; TEST_TARGET_NAME = "Kompoza-iOS"; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = AMBG84LD23;};};
+EEEEEEEEEEEEEEEEEEEE0007 = {isa = XCBuildConfiguration; name = Release; buildSettings = {SWIFT_VERSION = 5.0; GENERATE_INFOPLIST_FILE = YES; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; TARGETED_DEVICE_FAMILY = "1,2"; PRODUCT_BUNDLE_IDENTIFIER = studio.kompoza.workspace.uitests; PRODUCT_NAME = KompozaUITests; TEST_TARGET_NAME = "Kompoza-iOS"; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = AMBG84LD23;};};
+EEEEEEEEEEEEEEEEEEEE0008 = {isa = XCConfigurationList; buildConfigurations = (EEEEEEEEEEEEEEEEEEEE0006,EEEEEEEEEEEEEEEEEEEE0007); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
+EEEEEEEEEEEEEEEEEEEE000B = {isa = PBXContainerItemProxy; containerPortal = 00000000000000000000001C; proxyType = 1; remoteGlobalIDString = 00000000000000000000000C; remoteInfo = "Kompoza-iOS";};
+EEEEEEEEEEEEEEEEEEEE000A = {isa = PBXTargetDependency; target = 00000000000000000000000C; targetProxy = EEEEEEEEEEEEEEEEEEEE000B;};
+EEEEEEEEEEEEEEEEEEEE0009 = {isa = PBXNativeTarget; buildConfigurationList = EEEEEEEEEEEEEEEEEEEE0008; buildPhases = (EEEEEEEEEEEEEEEEEEEE0004,EEEEEEEEEEEEEEEEEEEE0005); buildRules = (); dependencies = (EEEEEEEEEEEEEEEEEEEE000A); name = KompozaUITests; productName = KompozaUITests; productReference = EEEEEEEEEEEEEEEEEEEE0003; productType = "com.apple.product-type.bundle.ui-testing";};
+FFFFFFFFFFFFFFFFFFFFFF03 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Kompoza/NavigationPolicy.swift; sourceTree = "<group>"; };
+FFFFFFFFFFFFFFFFFFFFFF04 = { isa = PBXBuildFile; fileRef = FFFFFFFFFFFFFFFFFFFFFF03; };
 FFFFFFFFFFFFFFFFFFFFFF01 = { isa = PBXFileReference; lastKnownFileType = text.xml; path = Kompoza/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 FFFFFFFFFFFFFFFFFFFFFF02 = { isa = PBXBuildFile; fileRef = FFFFFFFFFFFFFFFFFFFFFF01; };
 000000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Kompoza/KompozaApp.swift; sourceTree = "<group>"; };
@@ -7,7 +20,7 @@ FFFFFFFFFFFFFFFFFFFFFF02 = { isa = PBXBuildFile; fileRef = FFFFFFFFFFFFFFFFFFFFF
 000000000000000000000003 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = Kompoza.app; sourceTree = BUILT_PRODUCTS_DIR; };
 000000000000000000000004 = { isa = PBXBuildFile; fileRef = 000000000000000000000001; };
 000000000000000000000005 = { isa = PBXBuildFile; fileRef = 000000000000000000000002; };
-000000000000000000000006 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
+000000000000000000000006 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000004,FFFFFFFFFFFFFFFFFFFFFF04); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000007 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000005,FFFFFFFFFFFFFFFFFFFFFF02); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000008 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000009 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = AMBG84LD23; PRODUCT_BUNDLE_IDENTIFIER = studio.kompoza.workspace; PRODUCT_NAME = Kompoza; INFOPLIST_FILE = Kompoza/ios.plist; GENERATE_INFOPLIST_FILE = YES; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Kompoza/ios.entitlements; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; APNS_ENVIRONMENT = development; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ENABLE_HARDENED_RUNTIME = YES; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business"; IPHONEOS_DEPLOYMENT_TARGET = 16.0; TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
@@ -17,7 +30,7 @@ FFFFFFFFFFFFFFFFFFFFFF02 = { isa = PBXBuildFile; fileRef = FFFFFFFFFFFFFFFFFFFFF
 00000000000000000000000D = { isa = PBXFileReference; explicitFileType = wrapper.application; path = Kompoza.app; sourceTree = BUILT_PRODUCTS_DIR; };
 00000000000000000000000E = { isa = PBXBuildFile; fileRef = 000000000000000000000001; };
 00000000000000000000000F = { isa = PBXBuildFile; fileRef = 000000000000000000000002; };
-000000000000000000000010 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000E); runOnlyForDeploymentPostprocessing = 0; };
+000000000000000000000010 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000E,FFFFFFFFFFFFFFFFFFFFFF04); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000011 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000F,FFFFFFFFFFFFFFFFFFFFFF02); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000012 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000013 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = macosx; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = AMBG84LD23; PRODUCT_BUNDLE_IDENTIFIER = studio.kompoza.workspace; PRODUCT_NAME = Kompoza; INFOPLIST_FILE = Kompoza/macos.plist; GENERATE_INFOPLIST_FILE = YES; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Kompoza/macos.entitlements; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; APNS_ENVIRONMENT = development; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ENABLE_HARDENED_RUNTIME = YES; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business"; MACOSX_DEPLOYMENT_TARGET = 13.0; ENABLE_APP_SANDBOX = YES; SUPPORTED_PLATFORMS = macosx; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
@@ -29,5 +42,5 @@ FFFFFFFFFFFFFFFFFFFFFF02 = { isa = PBXBuildFile; fileRef = FFFFFFFFFFFFFFFFFFFFF
 000000000000000000000019 = { isa = XCBuildConfiguration; buildSettings = { SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; }; name = Debug; };
 00000000000000000000001A = { isa = XCBuildConfiguration; buildSettings = { SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; }; name = Release; };
 00000000000000000000001B = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000019,00000000000000000000001A); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-00000000000000000000001C = { isa = PBXProject; buildConfigurationList = 00000000000000000000001B; compatibilityVersion = "Xcode 14.0"; developmentRegion = ru; knownRegions = (ru,en,Base); mainGroup = 000000000000000000000018; productRefGroup = 000000000000000000000017; projectDirPath = ""; projectRoot = ""; targets = (00000000000000000000000C,000000000000000000000016); };
+00000000000000000000001C = { isa = PBXProject; buildConfigurationList = 00000000000000000000001B; compatibilityVersion = "Xcode 14.0"; developmentRegion = ru; knownRegions = (ru,en,Base); mainGroup = 000000000000000000000018; productRefGroup = 000000000000000000000017; projectDirPath = ""; projectRoot = ""; targets = (00000000000000000000000C,000000000000000000000016,EEEEEEEEEEEEEEEEEEEE0009); };
 }; rootObject = 00000000000000000000001C; }

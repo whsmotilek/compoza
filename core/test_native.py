@@ -37,6 +37,13 @@ class NativeTests(unittest.TestCase):
     def test_same_path_demo_refused(self):
         with patch.dict(os.environ,{'COMPOZA_DEMO_DB':str(self.path)}):
             with self.assertRaises(RuntimeError):create_app(self.path,[ORIGIN])
+    def test_nested_asset_changes_update_native_client_version(self):
+        root=Path(self.tmp.name)/'static';(root/'vendor').mkdir(parents=True);(root/'index.html').write_text('app');asset=root/'vendor'/'map.css';asset.write_text('first')
+        with patch.dict(os.environ,{'COMPOZA_STATIC_DIR':str(root)}):
+            first=TestClient(create_app(self.path,[ORIGIN]),base_url=ORIGIN).get('/api/client-version').json()['version']
+            asset.write_text('second')
+            second=TestClient(create_app(self.path,[ORIGIN]),base_url=ORIGIN).get('/api/client-version').json()['version']
+        self.assertNotEqual(first,second)
     def test_client_version_has_no_user_data(self):
         r=self.client.get('/api/client-version');self.assertEqual(r.status_code,200);self.assertEqual(len(r.json()['version']),64);self.assertEqual(r.headers['cache-control'],'no-store')
 
