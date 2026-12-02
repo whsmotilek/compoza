@@ -2,6 +2,7 @@
 Unknown network outcomes are held instead of blindly resending an alert.
 """
 import base64,fcntl,json,os,time,uuid
+from datetime import datetime,timezone
 from pathlib import Path
 from .main import connect
 
@@ -25,6 +26,8 @@ def bearer():
 def authorized(c,d,n):
     u=c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.login_enabled=1 AND u.archived=0',(d['session_hash'],int(time.time()))).fetchone()
     if not u or u['id']!=n['user_id'] or d['user_id']!=n['user_id']:return False
+    from .reminders import KINDS,active_items
+    if n['kind'] in KINDS:return bool(active_items(c,u,n,for_push=True))
     t=c.execute('SELECT * FROM tasks WHERE id=? AND archived=0',(n['task_id'],)).fetchone()
     if not t:return False
     p=c.execute('SELECT * FROM projects WHERE id=?',(t['project_id'],)).fetchone()
@@ -37,7 +40,12 @@ def transmit(d,n):
     host='api.sandbox.push.apple.com' if d['environment']=='sandbox' else 'api.push.apple.com'
     topic=os.environ.get('COMPOZA_APNS_TOPIC','studio.kompoza.workspace')
     payload={'aps':{'alert':{'title':'Kompoza','body':'Есть обновление по вашей задаче. Откройте систему, чтобы посмотреть.'},'sound':'default','thread-id':'kompoza-tasks'},'task_id':n['task_id'],'user_id':n['user_id'],'notification_id':n['id']}
+    from .reminders import KINDS
+    if n['kind'] in KINDS:
+        payload['task_id']=-n['id']  # Existing native bridge passes signed IDs to the web router.
+        payload['aps']['alert']['body']={'morning_digest':'Готова ваша утренняя сводка.','deadline_tomorrow':'Проверьте задачи со сроком на завтра.','deadline_today':'Проверьте задачи со сроком на сегодня.','review_waiting':'Есть результат, который ожидает вашей приемки.'}[n['kind']]
     headers={'authorization':'bearer '+bearer(),'apns-topic':topic,'apns-push-type':'alert','apns-priority':'10','apns-expiration':str(int(time.time())+3600),'apns-id':str(uuid.uuid5(uuid.NAMESPACE_URL,str(n['id'])+':'+d['installation_id'])),'apns-collapse-id':'task-'+str(n['task_id'])}
+    if n['kind'] in KINDS:headers['apns-collapse-id']='reminder-'+n['kind']+'-'+str(n['user_id'] if n['kind']=='morning_digest' else n['task_id'])
     with httpx.Client(http2=True,timeout=10) as client:
         r=client.post('https://'+host+'/3/device/'+d['token'],headers=headers,json=payload)
     try:reason=r.json().get('reason','')
@@ -54,7 +62,8 @@ def dispatch(path,transport=None):
         except BlockingIOError:return {'busy':True}
         with connect(path) as c:
             # Register only fresh, unread events, never historical notifications.
-            c.execute("INSERT OR IGNORE INTO push_deliveries(notification_id,installation_id) SELECT n.id,d.installation_id FROM notifications n JOIN push_devices d ON d.user_id=n.user_id JOIN sessions s ON s.token_hash=d.session_hash WHERE d.enabled=1 AND n.id>d.cursor_id AND n.read_at IS NULL AND s.expires>? AND n.at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 hour')",(now,));c.commit()
+            fresh=datetime.fromtimestamp(now-3600,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            c.execute("INSERT OR IGNORE INTO push_deliveries(notification_id,installation_id) SELECT n.id,d.installation_id FROM notifications n JOIN push_devices d ON d.user_id=n.user_id JOIN sessions s ON s.token_hash=d.session_hash WHERE d.enabled=1 AND n.id>d.cursor_id AND n.read_at IS NULL AND s.expires>? AND n.at>=?",(now,fresh));c.commit()
             jobs=c.execute("SELECT notification_id,installation_id FROM push_deliveries WHERE state='pending' AND next_attempt<=? AND attempts<5 ORDER BY notification_id LIMIT 100",(now,)).fetchall()
         for job in jobs:
             with connect(path) as c:

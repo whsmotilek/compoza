@@ -42,7 +42,7 @@ class MaterialTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/projects/1/documents/file',params={'title':'x'},content=self.pdf()).status_code,403)
     def test_photo_normalized_and_backup_corruption_detected(self):
         self.login();b=io.BytesIO();Image.new('RGB',(800,600),'#ffd0ab').save(b,'PNG');did=self.upload(data=b.getvalue(),mime='image/png').json()['id'];self.assertEqual(self.client.get(f'/api/documents/{did}/file').headers['content-type'],'image/jpeg')
-        uploads=Path(self.path).parent/'uploads';archive=Path(self.path).parent/'full.tar.gz';self.assertEqual(full_backup(self.path,uploads,archive)['materials'],1);report=verify_archive(archive);self.assertEqual(report['materials_verified'],1);self.assertEqual(report['tables_verified'],30)
+        uploads=Path(self.path).parent/'uploads';archive=Path(self.path).parent/'full.tar.gz';self.assertEqual(full_backup(self.path,uploads,archive)['materials'],1);report=verify_archive(archive);self.assertEqual(report['materials_verified'],1);self.assertEqual(report['tables_verified'],33)
         target=next((uploads/'materials').glob('*.jpg'));target.write_bytes(b'bad')
         with self.assertRaises(RuntimeError):full_backup(self.path,uploads,Path(self.path).parent/'bad.tar.gz')
     def test_designer_project_edit_without_participant_escalation(self):

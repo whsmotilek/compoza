@@ -3,6 +3,7 @@ import hashlib,os,time
 from typing import Literal
 from fastapi import HTTPException,Request
 from pydantic import BaseModel,Field
+from .reminders import preferences,display,KINDS
 
 LABELS={'create':'Вам назначена задача','team_assigned':'Обновлена команда задачи','update':'Изменена ваша задача','comment_added':'Новый комментарий к задаче','work_submitted':'Результат ожидает вашей проверки','work_rework':'Работа возвращена с замечаниями','work_accepted':'Работа принята','work_reopened':'Работа открыта повторно'}
 
@@ -26,20 +27,37 @@ class Device(BaseModel):
 
 
 def install_notifications(app,db,session,csrf,visible_tasks,cookie,realm):
+    class Preferences(BaseModel):
+        morning:bool
+        deadlines:bool
+        review:bool
+    @app.patch('/api/notifications/preferences')
+    def update_preferences(body:Preferences,request:Request):
+        with db() as c:
+            csrf(request,c);u=session(request,c)
+            c.execute('INSERT INTO notification_preferences VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET morning=excluded.morning,deadlines=excluded.deadlines,review=excluded.review',(u['id'],int(body.morning),int(body.deadlines),int(body.review)))
+            return preferences(c,u['id'])
     @app.get('/api/notifications')
     def inbox(request:Request):
         with db() as c:
             u=session(request,c);ids={t['id'] for t in visible_tasks(c,u)}
-            rows=[dict(x) for x in c.execute('SELECT n.*,t.title task_title,p.name project_name FROM notifications n JOIN tasks t ON t.id=n.task_id JOIN projects p ON p.id=t.project_id WHERE n.user_id=? ORDER BY n.id DESC LIMIT 200',(u['id'],)) if x['task_id'] in ids]
-            for r in rows:r['label']=LABELS.get(r['kind'],'Обновление задачи')
+            rows=[]
+            for x in c.execute('SELECT n.*,t.title task_title,p.name project_name FROM notifications n JOIN tasks t ON t.id=n.task_id JOIN projects p ON p.id=t.project_id WHERE n.user_id=? ORDER BY n.id DESC LIMIT 200',(u['id'],)).fetchall():
+                if x['kind'] not in KINDS and x['task_id'] not in ids:continue
+                row=display(c,u,dict(x))
+                if row:
+                    row.setdefault('label',LABELS.get(row['kind'],'Обновление задачи'));rows.append(row)
             from .push_worker import configured
-            return {'items':rows,'unread':sum(not r['read_at'] for r in rows),'push_configured':configured() and realm=='work'}
+            return {'items':rows,'unread':sum(not r['read_at'] for r in rows),'push_configured':configured() and realm=='work','preferences':preferences(c,u['id'])}
     @app.post('/api/notifications/{nid}/read')
     def read(nid:int,request:Request):
         with db() as c:
             csrf(request,c);u=session(request,c)
             n=c.execute('SELECT * FROM notifications WHERE id=? AND user_id=?',(nid,u['id'])).fetchone()
-            if not n or n['task_id'] not in {t['id'] for t in visible_tasks(c,u)}:raise HTTPException(404,'Notification not found')
+            if not n:raise HTTPException(404,'Notification not found')
+            if n['kind'] in KINDS:
+                if not display(c,u,dict(n)):raise HTTPException(404,'Notification not found')
+            elif n['task_id'] not in {t['id'] for t in visible_tasks(c,u)}:raise HTTPException(404,'Notification not found')
             c.execute("UPDATE notifications SET read_at=coalesce(read_at,strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id=?",(nid,))
             return {'ok':True}
     @app.post('/api/push/devices')

@@ -61,7 +61,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.patch('/api/projects/1',headers=self.headers(),json={'version':self.client.get('/api/projects/1').json()['project']['version'],'status':'paused','pause_reason':'Ожидание ключей'}).status_code,200)
         self.login('designer3');detail=self.client.get('/api/projects/1').json()
         self.assertTrue(detail['activity']);self.assertTrue(all(x['entity'] in ('project','task') for x in detail['activity']))
-        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],13)
+        with connect(self.path) as c:self.assertEqual(c.execute('SELECT max(version) FROM schema_version').fetchone()[0],14)
 
     def test_reasoned_override_and_assigned_task_materials(self):
         self.login()

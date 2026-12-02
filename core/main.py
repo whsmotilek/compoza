@@ -56,7 +56,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7,8,9,10,11,12,13):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -106,6 +106,8 @@ def migrate(path):
             if col not in [r[1] for r in c.execute('PRAGMA table_info(tasks)')]:c.execute('ALTER TABLE tasks ADD COLUMN '+col+' '+definition)
         c.executescript(Path(__file__).with_name('schema-v13.sql').read_text())
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(13)')
+        c.executescript(Path(__file__).with_name('schema-v14.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(14)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -119,6 +121,7 @@ def public_user(row):
     return {k: row[k] for k in ('id','username','name','role','login_enabled')}
 
 class Login(BaseModel):
+    remember_device:bool=False
     username: str = Field(min_length=1,max_length=100)
     password: str = Field(min_length=1,max_length=256)
 class TaskCreate(BaseModel):
@@ -260,11 +263,13 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
     async def lifespan(app):
         async def loop():
             from .push_worker import dispatch
+            from .reminders import generate
             while True:
-                try:await asyncio.to_thread(dispatch,path)
-                except Exception:
-                    import logging
-                    logging.getLogger('compoza.push').exception('Push worker failed')
+                for work in (generate,dispatch):
+                    try:await asyncio.to_thread(work,path)
+                    except Exception:
+                        import logging
+                        logging.getLogger('compoza.notifications').exception('Notification worker failed')
                 await asyncio.sleep(30)
         worker=asyncio.create_task(loop()) if realm=='work' else None
         try:yield
@@ -287,7 +292,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         response.headers['Referrer-Policy']='origin' if '/app/' in request.url.path else 'no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':13}
+    def health():return {'status':'ok','schema_version':14}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -299,6 +304,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
     def login(body:Login,request:Request,response:Response):
         username=body.username.strip().casefold()
         now=int(time.time())
+        duration=30*86400 if body.remember_device and realm=='work' else SESSION_SECONDS
         # Proxy must supply a validated client address (uvicorn trusts only loopback).
         ip=request.client.host if request.client else 'unknown'
         keys=[('account',username),('ip',ip)]
@@ -326,11 +332,11 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
                 old=request.cookies.get(session_cookie,'')
                 c.execute('DELETE FROM sessions WHERE token_hash=? OR expires<=?',(hashlib.sha256(old.encode()).hexdigest(),now))
                 token=secrets.token_urlsafe(32);csrf_token=secrets.token_urlsafe(32)
-                c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],csrf_token,now+SESSION_SECONDS))
+                c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],csrf_token,now+duration))
                 audit(c,u['id'],'login','auth')
         if rejected:raise HTTPException(401,'Invalid username or password')
-        set_cookie(response,session_cookie,token,SESSION_SECONDS)
-        set_cookie(response,csrf_cookie,csrf_token,SESSION_SECONDS)
+        set_cookie(response,session_cookie,token,duration)
+        set_cookie(response,csrf_cookie,csrf_token,duration)
         return {'user':public_user(u),'csrf_token':csrf_token}
     @app.get('/api/auth/me')
     def me(request:Request):
@@ -583,7 +589,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         with db() as c:
             u=session(request,c)
             if u['role']!='owner':raise HTTPException(403,'Owner access required')
-            return {'items':[dict(x) for x in c.execute('SELECT a.*,u.name actor_name FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200')]}
+            return {'items':[dict(x) for x in c.execute('SELECT a.*,u.name actor_name FROM audit a LEFT JOIN users u ON u.id=a.actor_id WHERE a.action<>\'scheduled_reminder\' ORDER BY a.id DESC LIMIT 200')]}
     uploads=str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads'))
     install_plans(app,db,session,csrf,allowed_project,check_assignee,audit)
     install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit,uploads)
