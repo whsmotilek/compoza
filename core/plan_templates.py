@@ -51,7 +51,7 @@ class PlanItem(BaseModel):
     track_code:Literal['intake','design','works','supply','handover']
     title:str=Field(min_length=1,max_length=300)
     note:str=Field(default='',max_length=4000)
-    category:Literal['task','delivery','access','approval','search_master']='task'
+    category:Literal['task','delivery','access','approval','search_master','measurement','acceptance','assembly']='task'
     assignee_id:int|None=None
     planned_start_date:date|None=None
     due_date:date|None=None

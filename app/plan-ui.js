@@ -1,9 +1,11 @@
+import {readPreference,savePreference} from './view-preferences.js';
 export function setupPlanUI(c){
  const {state,root,api,esc,openModal,closeModal,formHeader,formFooter,refreshCurrent,toast,taskTable}=c;
- let filter='all',projectId=null;
+ let filter='all',sort='date',completed=false,projectId=null,account=null;
+ function remember(){savePreference(state.user.id,'object-tasks:'+projectId,{filter,sort,completed});}
  const canApply=()=>state.user.role==='owner'||(state.user.role==='designer'&&state.project?.project.designer_id===state.user.id);
  function header(){return canApply()?'<button class="btn secondary small" data-plan-template>Собрать план из шаблона</button>':'';}
- function tasks(rows,tracks){if(projectId!==state.project.project.id){projectId=state.project.project.id;filter='all';}const available=tracks.length?tracks:[...new Map(rows.filter(t=>t.track_id).map(t=>[t.track_id,{id:t.track_id,title:t.track_name}])).values()];const list=rows.filter(t=>filter==='all'||filter==='none'&&!t.track_id||String(t.track_id)===filter);return `<div class="project-track-filter"><label class="field"><span>Направление</span><select data-task-track-filter><option value="all">Все направления</option>${available.map(t=>`<option value="${t.id}" ${filter===String(t.id)?'selected':''}>${esc(t.title)} · ${rows.filter(r=>r.track_id===t.id).length}</option>`).join('')}<option value="none" ${filter==='none'?'selected':''}>Без направления · ${rows.filter(t=>!t.track_id).length}</option></select></label><span class="row-meta">Показано ${list.length} из ${rows.length}</span></div>${taskTable(list)}`;}
+ function tasks(rows,tracks){if(projectId!==state.project.project.id||account!==state.user.id){projectId=state.project.project.id;account=state.user.id;({filter,sort,completed}=readPreference(account,'object-tasks:'+projectId,{filter:'all',sort:'date',completed:false}));}const available=tracks.length?tracks:[...new Map(rows.filter(t=>t.track_id).map(t=>[t.track_id,{id:t.track_id,title:t.track_name}])).values()];const list=rows.filter(t=>(completed||t.status!=='done')&&(filter==='all'||filter==='none'&&!t.track_id||String(t.track_id)===filter)).sort((a,b)=>sort==='added'?b.id-a.id:(a.planned_start_date||a.due_date||'9999').localeCompare(b.planned_start_date||b.due_date||'9999')||a.id-b.id);return `<div class="project-track-filter"><label class="field"><span>Направление</span><select data-task-track-filter><option value="all">Все направления</option>${available.map(t=>`<option value="${t.id}" ${filter===String(t.id)?'selected':''}>${esc(t.title)} · ${rows.filter(r=>r.track_id===t.id).length}</option>`).join('')}<option value="none" ${filter==='none'?'selected':''}>Без направления · ${rows.filter(t=>!t.track_id).length}</option></select></label><label class="field"><span>Сортировка задач</span><select data-object-sort><option value="date" ${sort==='date'?'selected':''}>По плановой дате</option><option value="added" ${sort==='added'?'selected':''}>Сначала добавленные недавно</option></select></label><label class="check-label completed-control"><input data-object-completed type="checkbox" ${completed?'checked':''}><span>Показать выполненные</span></label><span class="row-meta">Показано ${list.length} из ${rows.length}</span></div>${taskTable(list)}`;}
  async function open(){
   if(!canApply())return;
   const pid=state.project.project.id;
@@ -26,6 +28,6 @@ export function setupPlanUI(c){
   }catch(err){toast(c.errorMessage(err));}
  }
  root.addEventListener('click',e=>{if(e.target.closest('[data-plan-template]'))open();});
- root.addEventListener('change',e=>{if(e.target.matches('[data-task-track-filter]')){filter=e.target.value;document.querySelector('#project-plan-tasks').innerHTML=tasks(state.project.tasks,state.project.tracks);}});
+ root.addEventListener('change',e=>{if(e.target.matches('[data-task-track-filter],[data-object-sort],[data-object-completed]')){if(e.target.matches('[data-task-track-filter]'))filter=e.target.value;if(e.target.matches('[data-object-sort]'))sort=e.target.value;if(e.target.matches('[data-object-completed]'))completed=e.target.checked;remember();document.querySelector('#project-plan-tasks').innerHTML=tasks(state.project.tasks,state.project.tracks);}});
  return {header,tasks};
 }

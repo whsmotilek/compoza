@@ -105,7 +105,7 @@ class ReminderTests(unittest.TestCase):
         self.assertIn('review_waiting',[r['kind'] for r in self.items('designer4')])
     def test_full_archive_restores_preferences_and_runs(self):
         self.dates();generate(self.path,NOW);self.login('master6');self.client.patch('/api/notifications/preferences',headers=self.headers(),json={'morning':True,'deadlines':False,'review':True})
-        archive=Path(self.tmp.name)/'reminders.tar.gz';full_backup(self.path,Path(self.tmp.name)/'uploads',archive);report=verify_archive(archive);self.assertEqual(report['tables_verified'],33);self.assertEqual(report['row_counts']['reminder_runs'],4);self.assertEqual(report['row_counts']['notification_preferences'],1)
+        archive=Path(self.tmp.name)/'reminders.tar.gz';full_backup(self.path,Path(self.tmp.name)/'uploads',archive);report=verify_archive(archive);self.assertEqual(report['tables_verified'],34);self.assertEqual(report['row_counts']['reminder_runs'],4);self.assertEqual(report['row_counts']['notification_preferences'],1)
     def test_remember_device_is_opt_in_and_revoked_on_logout(self):
         self.login('master6');normal=self.client.get('/api/auth/me').json()
         with connect(self.path) as c:short=c.execute('SELECT expires FROM sessions WHERE user_id=6').fetchone()[0]

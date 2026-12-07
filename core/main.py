@@ -56,7 +56,7 @@ def migrate(path):
     with connect(path) as c:
         c.executescript(Path(__file__).with_name('schema.sql').read_text())
         version=c.execute('SELECT max(version) FROM schema_version').fetchone()[0]
-        if version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14):raise RuntimeError('Unsupported schema version')
+        if version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15):raise RuntimeError('Unsupported schema version')
         if version==1:
             for table,col,definition in [('projects','access_note',"TEXT NOT NULL DEFAULT ''"),('projects','is_demo','INTEGER NOT NULL DEFAULT 0'),('tasks','category',"TEXT NOT NULL DEFAULT 'task'"),('tasks','note',"TEXT NOT NULL DEFAULT ''")]:
                 if col not in [r[1] for r in c.execute('PRAGMA table_info('+table+')')]:
@@ -108,6 +108,8 @@ def migrate(path):
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(13)')
         c.executescript(Path(__file__).with_name('schema-v14.sql').read_text())
         c.execute('INSERT OR IGNORE INTO schema_version VALUES(14)')
+        c.executescript(Path(__file__).with_name('schema-v15.sql').read_text())
+        c.execute('INSERT OR IGNORE INTO schema_version VALUES(15)')
         for row in c.execute('SELECT id FROM projects').fetchall():ensure_tracks(c,row['id'])
     path.chmod(0o600)
 
@@ -134,7 +136,7 @@ class TaskCreate(BaseModel):
     title: str = Field(min_length=1,max_length=300)
     assignee_id: Optional[int] = None
     due_date: Optional[date] = None
-    category: Literal['task','delivery','access','approval','search_master'] = 'task'
+    category: Literal['task','delivery','access','approval','search_master','measurement','acceptance','assembly'] = 'task'
     note: str = Field(default='',max_length=4000)
 class TaskPatch(BaseModel):
     track_id:Optional[int]=None
@@ -149,7 +151,7 @@ class TaskPatch(BaseModel):
     status: Optional[Literal['todo','in_progress','review','done']] = None
     assignee_id: Optional[int] = None
     due_date: Optional[date] = None
-    category: Optional[Literal['task','delivery','access','approval','search_master']] = None
+    category: Optional[Literal['task','delivery','access','approval','search_master','measurement','acceptance','assembly']] = None
     note: Optional[str] = Field(default=None,max_length=4000)
 
 
@@ -292,7 +294,7 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         response.headers['Referrer-Policy']='origin' if '/app/' in request.url.path else 'no-referrer'
         return response
     @app.get('/api/health')
-    def health():return {'status':'ok','schema_version':14}
+    def health():return {'status':'ok','schema_version':15}
     @app.get('/api/auth/csrf')
     def csrf_get(request:Request,response:Response):
         with db() as c:
@@ -578,6 +580,19 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
         with db() as c:
             u=session(request,c);projects=visible_projects(c,u);active_ids={p['id'] for p in projects if p['status']=='active'};tasks=visible_tasks(c,u);active_tasks=[t for t in tasks if t['project_id'] in active_ids];today=date.today().isoformat()
             return {'projects':len(visible_projects(c,u)),'open_tasks':sum(t['status']!='done' for t in tasks),'active_projects':len(active_ids),'paused_projects':sum(p['status']=='paused' for p in projects),'overdue_tasks':sum(bool(t['due_date']) and t['due_date']<today and t['status']!='done' for t in active_tasks),'pending_review':sum(t['status']=='review' for t in tasks),'role':u['role']}
+    @app.post('/api/users/{uid}/archive')
+    def archive_inactive_user(uid:int,request:Request):
+        with db() as c:
+            csrf(request,c);u=session(request,c)
+            if u['role']!='owner':raise HTTPException(403,'Owner access required')
+            c.execute('BEGIN IMMEDIATE')
+            target=c.execute('SELECT * FROM users WHERE id=? AND archived=0',(uid,)).fetchone()
+            if not target:raise HTTPException(404,'Participant not found')
+            if target['active'] or uid==u['id']:raise HTTPException(409,'Only inactive participants can be archived')
+            c.execute('UPDATE users SET archived=1,login_enabled=0 WHERE id=?',(uid,))
+            c.execute('DELETE FROM sessions WHERE user_id=?',(uid,))
+            audit(c,u['id'],'inactive_user_archived','user',uid,{'name':target['name'],'history_preserved':True})
+            return {'ok':True}
     @app.get('/api/users')
     def users(request:Request):
         with db() as c:
@@ -595,6 +610,8 @@ def create_app(db_path=None, origins=None, secure=True, realm="work"):
     install_routes(app,db,session,csrf,allowed_project,visible_tasks,audit,uploads)
     install_workflow(app,db,session,csrf,allowed_project,visible_tasks,audit,str(Path(path).parent/'demo-uploads') if realm=='demo' else os.environ.get('COMPOZA_UPLOADS',str(Path(path).parent/'uploads')))
     install_management(app,db,session,csrf,allowed_project,audit)
+    from .checklists import install_checklists
+    install_checklists(app,db,session,csrf,allowed_project,audit)
     from .business import install_business
     install_business(app,db,session,csrf,allowed_project,audit)
     from .notifications import install_notifications
