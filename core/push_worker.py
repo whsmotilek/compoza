@@ -26,6 +26,8 @@ def bearer():
 def authorized(c,d,n):
     u=c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.login_enabled=1 AND u.archived=0',(d['session_hash'],int(time.time()))).fetchone()
     if not u or u['id']!=n['user_id'] or d['user_id']!=n['user_id']:return False
+    from .permissions import has
+    if not has(c,u,'projects') or not has(c,u,'tasks'):return False
     from .reminders import KINDS,active_items
     if n['kind'] in KINDS:return bool(active_items(c,u,n,for_push=True))
     t=c.execute('SELECT * FROM tasks WHERE id=? AND archived=0',(n['task_id'],)).fetchone()

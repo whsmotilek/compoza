@@ -49,9 +49,10 @@ def provider(query):
     return sorted(out,key=lambda x:not x['exact_building'])
 
 def install_business(app,db,session,csrf,allowed_project,audit):
-    def staff(request,c):
+    def staff(request,c,write=False):
         u=session(request,c)
-        if u['role'] not in ('owner','admin','foreman'):raise HTTPException(403,'Master directory restricted')
+        from .permissions import has
+        if not has(c,u,'masters') or write and u['role']!='owner':raise HTTPException(403,'Master directory restricted')
         return u
     @app.get('/api/map-config')
     def map_config(request:Request):
@@ -65,7 +66,7 @@ def install_business(app,db,session,csrf,allowed_project,audit):
     @app.post('/api/master-contacts',status_code=201)
     def add_master(body:MasterCreate,request:Request):
         with db() as c:
-            csrf(request,c);u=staff(request,c)
+            csrf(request,c);u=staff(request,c,True)
             if not body.name.strip():raise HTTPException(422,'Name required')
             c.execute('BEGIN IMMEDIATE')
             if c.execute('SELECT 1 FROM master_contacts WHERE name=? AND contact=? AND active=1',(body.name.strip(),body.contact.strip())).fetchone():raise HTTPException(409,'Master contact already exists')
@@ -75,7 +76,7 @@ def install_business(app,db,session,csrf,allowed_project,audit):
     @app.patch('/api/master-contacts/{uid}')
     def update_master(uid:int,body:MasterPatch,request:Request):
         with db() as c:
-            csrf(request,c);u=staff(request,c);fields=body.model_dump(exclude_unset=True);fields.pop('version')
+            csrf(request,c);u=staff(request,c,True);fields=body.model_dump(exclude_unset=True);fields.pop('version')
             if not fields or any(v is None for v in fields.values()) or ('name' in fields and not fields['name'].strip()):raise HTTPException(422,'Non-empty changes required')
             fields={k:v.strip() if isinstance(v,str) else v for k,v in fields.items()};c.execute('BEGIN IMMEDIATE')
             if not c.execute('SELECT 1 FROM master_contacts WHERE id=?',(uid,)).fetchone():raise HTTPException(404,'Master not found')

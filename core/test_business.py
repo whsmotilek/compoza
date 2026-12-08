@@ -22,12 +22,12 @@ class BusinessTests(unittest.TestCase):
         self.post('/tasks/'+str(t['id'])+'/team',{'version':1,'executor_ids':[6],'reviewer_id':3});self.patch('/tasks/'+str(t['id']),{'version':2,'status':'in_progress'})
         self.login('master6');r=self.post('/tasks/'+str(t['id'])+'/submit',{'version':3,'summary':'Мастер найден, контакт передан','request_id':'search-master-acceptance-0001'});self.assertEqual(r.status_code,200,r.text)
     def test_master_directory_acl_and_edit_conflict(self):
-        for user in ['owner1','admin2','foreman5']:
+        for user in ['owner1']:
             self.login(user);r=self.post('/master-contacts',{'name':'Мастер '+user,'contact':'+7 000 111-22-33','comment':'Штукатурка'});self.assertEqual(r.status_code,201,r.text)
         cid=r.json()['id'];r=self.patch('/master-contacts/'+str(cid),{'version':1,'comment':'Уточнено'});self.assertEqual(r.status_code,200)
         self.assertEqual(self.patch('/master-contacts/'+str(cid),{'version':1,'contact':'Устаревшее'}).status_code,409)
         self.assertEqual(self.patch('/master-contacts/'+str(cid),{'version':2,'active':False}).status_code,200)
-        for user in ['designer3','master6']:
+        for user in ['admin2','foreman5','designer3','master6']:
             self.login(user);self.assertEqual(self.client.get('/api/master-contacts').status_code,403);self.assertEqual(self.post('/master-contacts',{'name':'Запрещено'}).status_code,403);self.assertEqual(self.patch('/master-contacts/'+str(cid),{'version':3,'comment':'Чужое'}).status_code,403)
     def test_master_blank_and_duplicate_validation(self):
         self.login();self.assertEqual(self.post('/master-contacts',{'name':'   '}).status_code,422)

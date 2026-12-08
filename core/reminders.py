@@ -19,6 +19,8 @@ def moment(now=None):
 def accessible(c,u,t):
     p=c.execute('SELECT * FROM projects WHERE id=?',(t['project_id'],)).fetchone()
     if not p or p['status']!='active':return False
+    from .permissions import has
+    if not has(c,u,'projects') or not has(c,u,'tasks'):return False
     member=u['role'] in ('owner','admin') or u['id'] in (p['designer_id'],p['foreman_id']) or c.execute('SELECT 1 FROM members WHERE project_id=? AND user_id=?',(p['id'],u['id'])).fetchone()
     if not member:return False
     return u['role']!='master' or assigned(c,u,t)

@@ -69,5 +69,5 @@ class PlanTests(CoreTests):
         r=self.client.patch('/api/tasks/'+str(t['id']),headers=self.headers(),json={'version':t['version'],'track_id':None});self.assertEqual(r.status_code,200);self.assertIsNone(r.json()['track_id'])
     def test_plan_and_links_in_full_restore(self):
         self.login();tid=self.apply().json()['created_ids'][0]
-        archive=Path(self.tmp.name)/'plan-full.tar.gz';full_backup(self.path,Path(self.tmp.name)/'uploads',archive);report=verify_archive(archive);self.assertEqual(report['tables_verified'],34);self.assertEqual(report['row_counts']['project_plans'],1)
+        archive=Path(self.tmp.name)/'plan-full.tar.gz';full_backup(self.path,Path(self.tmp.name)/'uploads',archive);report=verify_archive(archive);self.assertEqual(report['tables_verified'],35);self.assertEqual(report['row_counts']['project_plans'],1)
         with connect(self.path) as c:self.assertIsNotNone(c.execute('SELECT track_id FROM tasks WHERE id=?',(tid,)).fetchone()[0])

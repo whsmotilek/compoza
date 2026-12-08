@@ -40,7 +40,7 @@ class ChecklistTests(unittest.TestCase):
         with connect(self.path) as c:c.execute("UPDATE tasks SET status='todo' WHERE id=1");c.execute("UPDATE projects SET status='closed' WHERE id=1")
         self.assertEqual(self.patch(iid,version=1,done=True).status_code,409)
         archive=Path(self.tmp.name)/'checklist.tar.gz';full_backup(self.path,Path(self.tmp.name)/'uploads',archive)
-        report=verify_archive(archive);self.assertEqual(report['tables_verified'],34);self.assertEqual(report['row_counts']['task_checklist'],1)
+        report=verify_archive(archive);self.assertEqual(report['tables_verified'],35);self.assertEqual(report['row_counts']['task_checklist'],1)
     def test_categories_and_inactive_archive(self):
         self.login()
         for kind in ['measurement','acceptance','assembly']:

@@ -42,7 +42,8 @@ def install_management(app,db,session,csrf,allowed_project,audit):
     def directory(request:Request):
         with db() as c:
             u=session(request,c)
-            if u['role']=='master':raise HTTPException(403,'Contractor directory unavailable')
+            from .permissions import has
+            if not has(c,u,'contractors'):raise HTTPException(403,'Contractor directory unavailable')
             return {'items':[dict(r) for r in c.execute('SELECT * FROM contractors ORDER BY active DESC,name,id')]}
     @app.post('/api/contractors',status_code=201)
     def create(body:ContractorCreate,request:Request):
